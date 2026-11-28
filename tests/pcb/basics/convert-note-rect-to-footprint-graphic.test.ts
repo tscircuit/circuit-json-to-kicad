@@ -51,7 +51,7 @@ test("convertNoteRectToFootprintGraphic preserves rounded corners, fill, dashed 
 
   expect(fillOnlySharp).toBeInstanceOf(FpRect)
   const serializedSharp = fillOnlySharp.getString()
-  expect(serializedSharp).toContain("(type none)")
+  expect(serializedSharp).toContain("(type solid)")
   expect(serializedSharp).toContain("(width 0)")
   expect(serializedSharp).toContain("(fill yes)")
 })

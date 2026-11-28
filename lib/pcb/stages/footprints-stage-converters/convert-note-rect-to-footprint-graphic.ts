@@ -32,7 +32,11 @@ export function convertNoteRectToFootprintGraphic({
   const fill = rect.is_filled ?? false
   const stroke = new Stroke()
   stroke.width = hasStroke ? rect.stroke_width || 0.1 : 0
-  stroke.type = hasStroke ? (rect.is_stroke_dashed ? "dash" : "default") : "none"
+  stroke.type = hasStroke
+    ? rect.is_stroke_dashed
+      ? "dash"
+      : "default"
+    : "solid"
   const hasRoundedCorners = (rect.corner_radius ?? 0) > 0
 
   // KiCad fp_rect is sharp and axis-aligned in footprint-local coordinates.
