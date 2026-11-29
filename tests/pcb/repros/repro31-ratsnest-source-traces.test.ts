@@ -170,14 +170,5 @@ test("render actual source and exported PCB with ratsnest", async () => {
   const comparison = await stackCircuitJsonKicadPngs(sourcePng, exportedPng)
   const snapshot = await sharp(comparison).png({ palette: true }).toBuffer()
 
-  // Temporarily expose the generated snapshot bytes for the initial golden
-  // fixture to be collected from the CI run. No source/credentials are logged.
-  if (process.env.CI) {
-    const encoded = snapshot.toString("base64")
-    for (let i = 0; i < encoded.length; i += 2048) {
-      console.log(`REPRO31_PNG:${i}:${encoded.slice(i, i + 2048)}`)
-    }
-    console.log(`REPRO31_PNG_LENGTH:${encoded.length}`)
-  }
   await expect(snapshot).toMatchPngSnapshot(import.meta.path)
 }, 60_000)
