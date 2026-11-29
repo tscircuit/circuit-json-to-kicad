@@ -149,8 +149,7 @@ function renderPanel(ids: number[], expected: boolean) {
     [2, 4],
     [1, 5],
   ] as const
-  const linked = (a: number, b: number) =>
-    Boolean(ids[a] && ids[a] === ids[b])
+  const linked = (a: number, b: number) => Boolean(ids[a] && ids[a] === ids[b])
   const count = pairs.filter(([a, b]) => linked(a, b)).length
   const title = expected ? "SOURCE INTENT (EXPECTED)" : "KICAD EXPORT"
   const status = `${count} / 3 expected links preserved`
