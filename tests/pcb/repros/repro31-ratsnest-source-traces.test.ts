@@ -111,10 +111,10 @@ function createCircuitJson(): CircuitJson {
 function exportPcb(circuitJson = createCircuitJson()) {
   const converter = new CircuitJsonToKicadPcbConverter(circuitJson)
   converter.runUntilFinished()
-  return parseKicadPcb(converter.getOutputString())
+  return converter.getOutputString()
 }
 
-function getPadNetIds(pcb: ReturnType<typeof exportPcb>) {
+function getPadNetIds(pcb: ReturnType<typeof parseKicadPcb>) {
   expect(pcb.footprints).toHaveLength(3)
   return pcb.footprints.flatMap((footprint) =>
     ["1", "2"].map((number) => {
@@ -126,7 +126,7 @@ function getPadNetIds(pcb: ReturnType<typeof exportPcb>) {
 }
 
 test.failing("unrouted source traces without keys preserve a shared net", () => {
-  const pcb = exportPcb()
+  const pcb = parseKicadPcb(exportPcb())
   const [a, controlA, b, unused, c, controlC] = getPadNetIds(pcb)
   expect(pcb.segments).toHaveLength(0)
   expect(pcb.nets.filter((net) => net.id !== 0)).toHaveLength(2)
@@ -141,18 +141,14 @@ test.failing("unrouted source traces without keys preserve a shared net", () => 
 
 test("render actual source and exported PCB with ratsnest", async () => {
   const circuitJson = createCircuitJson()
-  const converter = new CircuitJsonToKicadPcbConverter(circuitJson)
-  converter.runUntilFinished()
-  const kicadFileContent = converter.getOutputString()
+  const kicadFileContent = exportPcb(circuitJson)
   const pcb = parseKicadPcb(kicadFileContent)
   expect(pcb.segments).toHaveLength(0)
 
-  // KiCad's layer plot does not include airwires. Re-import the actual
-  // serialized KiCad file and render its PCB with the standard ratsnest renderer.
+  // KiCad layer plots omit ratsnest lines.
   const importer = new KicadToCircuitJsonConverter()
   importer.addFile("repro31.kicad_pcb", kicadFileContent)
   importer.runUntilFinished()
-  const exportedCircuitJson = importer.getOutput()
 
   const options = {
     shouldDrawRatsNest: true,
@@ -161,14 +157,14 @@ test("render actual source and exported PCB with ratsnest", async () => {
     height: 400,
   }
   const sourceSvg = convertCircuitJsonToPcbSvg(circuitJson, options)
-  const exportedSvg = convertCircuitJsonToPcbSvg(exportedCircuitJson, options)
+  const exportedSvg = convertCircuitJsonToPcbSvg(importer.getOutput(), options)
   expect(sourceSvg).toContain("pcb_rats_nest")
   expect(exportedSvg).toContain("pcb_rats_nest")
 
   const sourcePng = await sharp(Buffer.from(sourceSvg)).png().toBuffer()
   const exportedPng = await sharp(Buffer.from(exportedSvg)).png().toBuffer()
   const comparison = await stackCircuitJsonKicadPngs(sourcePng, exportedPng)
-  const snapshot = await sharp(comparison).png({ palette: true }).toBuffer()
-
-  await expect(snapshot).toMatchPngSnapshot(import.meta.path)
+  await expect(
+    sharp(comparison).png({ palette: true }).toBuffer(),
+  ).toMatchPngSnapshot(import.meta.path)
 }, 60_000)
