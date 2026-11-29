@@ -188,7 +188,6 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
         if (connectivityKey) {
           netInfo = pcbNetMap.get(connectivityKey)
         }
-        // AddNetsStage also resolves connections without explicit keys.
         netInfo ??= pcbNetMap.get(trace.pcb_trace_id)
         if (!netInfo && trace.source_trace_id) {
           netInfo = pcbNetMap.get(trace.source_trace_id)

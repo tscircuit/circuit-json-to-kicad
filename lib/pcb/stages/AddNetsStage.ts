@@ -17,8 +17,8 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
       throw new Error("KicadPcb instance not initialized in context")
     }
 
-    // Initialize the net map in context if it doesn't exist
-    this.ctx.pcbNetMap = new Map()
+    const pcbNetMap = new Map<string, PcbNetInfo>()
+    this.ctx.pcbNetMap = pcbNetMap
 
     const netNameByKey = new Map<string, string>()
     const boardOwnerMap =
@@ -74,94 +74,71 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
       }
     }
 
-    // Resolve the existing named/keyed nets to their declared connectivity
-    // groups before synthesizing any missing nets. This avoids splitting a
-    // source connection that already has a KiCad net.
+    const sortedEntries = Array.from(netNameByKey.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    )
+
+    const nets = [new PcbNet(0, "")]
+    const addNet = (key: string, name: string): PcbNetInfo => {
+      const netInfo = { id: nets.length, name }
+      nets.push(new PcbNet(netInfo.id, name))
+      pcbNetMap.set(key, netInfo)
+      return netInfo
+    }
+
+    for (const [connectivityKey, netName] of sortedEntries) {
+      addNet(connectivityKey, netName)
+    }
+
+    // Index the existing KiCad nets by Circuit JSON element ID as well.
     const connectivityMap = getFullConnectivityMapFromCircuitJson(this.input)
-    const netKeyByElementId = new Map<string, string>()
-    const netKeyByConnection = new Map<string, string>()
+    const netByConnection = new Map<string, PcbNetInfo>()
     for (const element of this.input) {
       const connectivityKey =
         ("subcircuit_connectivity_map_key" in element &&
           element.subcircuit_connectivity_map_key) ||
         (element.type === "source_net" ? element.source_net_id : undefined)
-      if (!connectivityKey || !netNameByKey.has(connectivityKey)) continue
+      if (!connectivityKey) continue
+      const netInfo = pcbNetMap.get(connectivityKey)
+      if (!netInfo) continue
 
       const elementId = getElementId(element)
-      netKeyByElementId.set(elementId, connectivityKey)
+      pcbNetMap.set(elementId, netInfo)
       const connection = connectivityMap.getNetConnectedToId(elementId)
-      if (connection && !netKeyByConnection.has(connection)) {
-        netKeyByConnection.set(connection, connectivityKey)
+      if (connection && !netByConnection.has(connection)) {
+        netByConnection.set(connection, netInfo)
       }
     }
-
-    // Source traces may describe an unrouted connection without a precomputed
-    // connectivity key. Allocate exactly one net per such connected group,
-    // rather than one net per trace (traces can share source ports).
+    // Allocate one fallback net per unassigned source-trace connection.
     const sortedSourceTraces = [...sourceTraces].sort((a, b) =>
       a.source_trace_id.localeCompare(b.source_trace_id),
     )
-    for (const sourceTrace of sortedSourceTraces) {
+    for (const trace of sortedSourceTraces) {
       if (
-        !sourceTrace.connected_source_port_ids?.length &&
-        !sourceTrace.connected_source_net_ids?.length
+        !trace.connected_source_port_ids?.length &&
+        !trace.connected_source_net_ids?.length
       ) {
         continue
       }
-      const connection = connectivityMap.getNetConnectedToId(
-        sourceTrace.source_trace_id,
-      )
-      if (!connection || netKeyByConnection.has(connection)) continue
 
-      const connectivityKey = sourceTrace.source_trace_id
-      netNameByKey.set(
-        connectivityKey,
-        resolveKicadPcbNetName({
-          candidateName: sourceTrace.source_trace_id,
-          connectivityKey,
-          boardId: boardOwnerMap?.get(sourceTrace.subcircuit_id ?? "")
-            ?.pcb_board_id,
-        }),
-      )
-      netKeyByConnection.set(connection, connectivityKey)
+      const key = trace.source_trace_id
+      const connection = connectivityMap.getNetConnectedToId(key)
+      if (!connection || netByConnection.has(connection)) continue
+
+      const name = resolveKicadPcbNetName({
+        candidateName: key,
+        connectivityKey: key,
+        boardId: boardOwnerMap?.get(trace.subcircuit_id ?? "")?.pcb_board_id,
+      })
+      netByConnection.set(connection, addNet(key, name))
     }
 
-    const sortedEntries = Array.from(netNameByKey.entries()).sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    )
-
-    const nets: PcbNet[] = []
-    nets.push(new PcbNet(0, ""))
-
-    let netNumber = 1
-    for (const [connectivityKey, netName] of sortedEntries) {
-      const pcbNet = new PcbNet(netNumber, netName)
-      nets.push(pcbNet)
-
-      const netInfo: PcbNetInfo = { id: netNumber, name: netName }
-      this.ctx.pcbNetMap.set(connectivityKey, netInfo)
-
-      netNumber++
-    }
-
-    // Index explicit assignments and propagate resolved nets to every
-    // connected Circuit JSON element (ports, pads, traces and vias).
-    for (const [elementId, connectivityKey] of netKeyByElementId) {
-      const netInfo = this.ctx.pcbNetMap.get(connectivityKey)
-      if (netInfo) this.ctx.pcbNetMap.set(elementId, netInfo)
-    }
-
-    const netByConnection = new Map<string, PcbNetInfo>()
-    for (const [connection, connectivityKey] of netKeyByConnection) {
-      const netInfo = this.ctx.pcbNetMap.get(connectivityKey)
-      if (netInfo) netByConnection.set(connection, netInfo)
-    }
     for (const [elementId, connection] of Object.entries(
       connectivityMap.idToNetMap,
     )) {
       const netInfo = netByConnection.get(connection)
-      if (netInfo && !this.ctx.pcbNetMap.has(elementId)) {
-        this.ctx.pcbNetMap.set(elementId, netInfo)
+      if (netInfo && !pcbNetMap.has(elementId)) {
+        pcbNetMap.set(elementId, netInfo)
       }
     }
 
