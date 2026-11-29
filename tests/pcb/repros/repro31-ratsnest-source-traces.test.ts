@@ -121,7 +121,7 @@ function getPadNetIds(pcb: ReturnType<typeof exportPcb>) {
   )
 }
 
-test.failing("unrouted source traces without keys preserve a shared net", () => {
+test("unrouted source traces without keys preserve a shared net", () => {
   const pcb = exportPcb()
   const [a, controlA, b, unused, c, controlC] = getPadNetIds(pcb)
   expect(pcb.segments).toHaveLength(0)
@@ -185,4 +185,47 @@ test("visual snapshot of exported unrouted pad connectivity", () => {
       "utf8",
     ),
   )
+})
+
+test("unkeyed traces reuse a connected keyed net", () => {
+  const circuitJson = createCircuitJson()
+  for (const element of circuitJson) {
+    if (
+      element.type === "source_trace" &&
+      element.source_trace_id === "source_trace_bc"
+    ) {
+      element.subcircuit_connectivity_map_key = "signal"
+      element.display_name = "SIGNAL"
+    }
+  }
+
+  const pcb = exportPcb(circuitJson)
+  const [a, controlA, b, unused, c, controlC] = getPadNetIds(pcb)
+  expect(pcb.nets.filter((net) => net.id !== 0)).toHaveLength(2)
+  expect(a).toBeGreaterThan(0)
+  expect(a).toBe(b)
+  expect(b).toBe(c)
+  expect(pcb.nets.find((net) => net.id === a)?.name).toBe("SIGNAL")
+  expect(controlA).toBe(controlC)
+  expect(controlA).not.toBe(a)
+  expect(unused).toBe(0)
+})
+
+test("routed copper reuses the inferred source trace net", () => {
+  const circuitJson = createCircuitJson()
+  circuitJson.push({
+    type: "pcb_trace",
+    pcb_trace_id: "pcb_trace_ab",
+    source_trace_id: "source_trace_ab",
+    route: [
+      { route_type: "wire", x: -4.6, y: 0, width: 0.25, layer: "top" },
+      { route_type: "wire", x: -0.6, y: 0, width: 0.25, layer: "top" },
+    ],
+  })
+  const pcb = exportPcb(circuitJson)
+  const [a, , b] = getPadNetIds(pcb)
+  expect(a).toBeGreaterThan(0)
+  expect(a).toBe(b)
+  expect(pcb.segments).toHaveLength(1)
+  expect(pcb.segments[0]?.net?.id).toBe(a)
 })

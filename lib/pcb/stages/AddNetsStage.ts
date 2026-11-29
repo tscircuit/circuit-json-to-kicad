@@ -74,6 +74,58 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
       }
     }
 
+    // Resolve the existing named/keyed nets to their declared connectivity
+    // groups before synthesizing any missing nets. This avoids splitting a
+    // source connection that already has a KiCad net.
+    const connectivityMap = getFullConnectivityMapFromCircuitJson(this.input)
+    const netKeyByElementId = new Map<string, string>()
+    const netKeyByConnection = new Map<string, string>()
+    for (const element of this.input) {
+      const connectivityKey =
+        ("subcircuit_connectivity_map_key" in element &&
+          element.subcircuit_connectivity_map_key) ||
+        (element.type === "source_net" ? element.source_net_id : undefined)
+      if (!connectivityKey || !netNameByKey.has(connectivityKey)) continue
+
+      const elementId = getElementId(element)
+      netKeyByElementId.set(elementId, connectivityKey)
+      const connection = connectivityMap.getNetConnectedToId(elementId)
+      if (connection && !netKeyByConnection.has(connection)) {
+        netKeyByConnection.set(connection, connectivityKey)
+      }
+    }
+
+    // Source traces may describe an unrouted connection without a precomputed
+    // connectivity key. Allocate exactly one net per such connected group,
+    // rather than one net per trace (traces can share source ports).
+    const sortedSourceTraces = [...sourceTraces].sort((a, b) =>
+      a.source_trace_id.localeCompare(b.source_trace_id),
+    )
+    for (const sourceTrace of sortedSourceTraces) {
+      if (
+        !sourceTrace.connected_source_port_ids?.length &&
+        !sourceTrace.connected_source_net_ids?.length
+      ) {
+        continue
+      }
+      const connection = connectivityMap.getNetConnectedToId(
+        sourceTrace.source_trace_id,
+      )
+      if (!connection || netKeyByConnection.has(connection)) continue
+
+      const connectivityKey = sourceTrace.source_trace_id
+      netNameByKey.set(
+        connectivityKey,
+        resolveKicadPcbNetName({
+          candidateName: sourceTrace.source_trace_id,
+          connectivityKey,
+          boardId: boardOwnerMap?.get(sourceTrace.subcircuit_id ?? "")
+            ?.pcb_board_id,
+        }),
+      )
+      netKeyByConnection.set(connection, connectivityKey)
+    }
+
     const sortedEntries = Array.from(netNameByKey.entries()).sort((a, b) =>
       a[0].localeCompare(b[0]),
     )
@@ -92,24 +144,17 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
       netNumber++
     }
 
-    // Index the existing KiCad nets by Circuit JSON element ID as well.
-    const connectivityMap = getFullConnectivityMapFromCircuitJson(this.input)
-    const netByConnection = new Map<string, PcbNetInfo>()
-    for (const element of this.input) {
-      const connectivityKey =
-        ("subcircuit_connectivity_map_key" in element &&
-          element.subcircuit_connectivity_map_key) ||
-        (element.type === "source_net" ? element.source_net_id : undefined)
-      if (!connectivityKey) continue
+    // Index explicit assignments and propagate resolved nets to every
+    // connected Circuit JSON element (ports, pads, traces and vias).
+    for (const [elementId, connectivityKey] of netKeyByElementId) {
       const netInfo = this.ctx.pcbNetMap.get(connectivityKey)
-      if (!netInfo) continue
+      if (netInfo) this.ctx.pcbNetMap.set(elementId, netInfo)
+    }
 
-      const elementId = getElementId(element)
-      this.ctx.pcbNetMap.set(elementId, netInfo)
-      const connection = connectivityMap.getNetConnectedToId(elementId)
-      if (connection && !netByConnection.has(connection)) {
-        netByConnection.set(connection, netInfo)
-      }
+    const netByConnection = new Map<string, PcbNetInfo>()
+    for (const [connection, connectivityKey] of netKeyByConnection) {
+      const netInfo = this.ctx.pcbNetMap.get(connectivityKey)
+      if (netInfo) netByConnection.set(connection, netInfo)
     }
     for (const [elementId, connection] of Object.entries(
       connectivityMap.idToNetMap,
