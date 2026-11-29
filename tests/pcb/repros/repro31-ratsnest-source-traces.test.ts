@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
 import type { CircuitJson } from "circuit-json"
+import { convertCircuitJsonToPcbSvg } from "circuit-to-svg"
+import { KicadToCircuitJsonConverter } from "kicad-to-circuit-json"
 import { parseKicadPcb } from "kicadts"
 import { CircuitJsonToKicadPcbConverter } from "lib/pcb/CircuitJsonToKicadPcbConverter"
+import sharp from "sharp"
+import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadPngs"
 
 function createCircuitJson(): CircuitJson {
   const circuitJson: CircuitJson = [
@@ -19,6 +22,7 @@ function createCircuitJson(): CircuitJson {
   ]
 
   for (const [index, x] of [-4, 0, 4].entries()) {
+    const y = index === 1 ? 1 : 0
     const componentId = `source_component_${index}`
     const pcbComponentId = `pcb_component_${index}`
     circuitJson.push(
@@ -33,9 +37,9 @@ function createCircuitJson(): CircuitJson {
         type: "pcb_component",
         pcb_component_id: pcbComponentId,
         source_component_id: componentId,
-        center: { x, y: 0 },
-        width: 2,
-        height: 1,
+        center: { x, y },
+        width: 1,
+        height: 2,
         layer: "top",
         rotation: 0,
         obstructs_within_bounds: false,
@@ -44,7 +48,7 @@ function createCircuitJson(): CircuitJson {
     for (const pin of [1, 2]) {
       const sourcePortId = `source_port_${index}_${pin}`
       const pcbPortId = `pcb_port_${index}_${pin}`
-      const padX = x + (pin === 1 ? -0.6 : 0.6)
+      const padY = y + (pin === 1 ? 0.7 : -0.7)
       circuitJson.push(
         {
           type: "source_port",
@@ -58,8 +62,8 @@ function createCircuitJson(): CircuitJson {
           pcb_port_id: pcbPortId,
           pcb_component_id: pcbComponentId,
           source_port_id: sourcePortId,
-          x: padX,
-          y: 0,
+          x,
+          y: padY,
           layers: ["top"],
         },
         {
@@ -68,8 +72,8 @@ function createCircuitJson(): CircuitJson {
           pcb_component_id: pcbComponentId,
           pcb_port_id: pcbPortId,
           shape: "rect",
-          x: padX,
-          y: 0,
+          x,
+          y: padY,
           width: 0.8,
           height: 0.9,
           layer: "top",
@@ -135,120 +139,49 @@ test("unrouted source traces without keys preserve a shared net", () => {
   expect(unused).toBe(0)
 })
 
-function renderPanel(ids: number[], expected: boolean) {
-  const points = [
-    [260, 80],
-    [260, 154],
-    [450, 80],
-    [450, 154],
-    [640, 80],
-    [640, 154],
-  ] as const
-  const pairs = [
-    [0, 2],
-    [2, 4],
-    [1, 5],
-  ] as const
-  const linked = (a: number, b: number) => Boolean(ids[a] && ids[a] === ids[b])
-  const count = pairs.filter(([a, b]) => linked(a, b)).length
-  const title = expected ? "SOURCE INTENT (EXPECTED)" : "KICAD EXPORT"
-  const status = `${count} / 3 expected links preserved`
-  const lines = [
-    `<g transform="translate(0 ${expected ? 64 : 300})">`,
-    '  <rect x="12" y="0" width="736" height="220" rx="8" fill="#102b24" stroke="#49665e"/>',
-    `  <text x="30" y="25" fill="#ffffff" font-size="16" font-weight="bold">${title}</text>`,
-    `  <text x="730" y="25" text-anchor="end" fill="${count === 3 ? "#78e6a0" : "#ff8989"}" font-size="15" font-weight="bold">${status}</text>`,
-    '  <text x="30" y="77" fill="#54e1f5" font-size="15" font-weight="bold">UNKEYED SIGNAL</text>',
-    '  <text x="30" y="97" fill="#d2e4df" font-size="12">R1.1 - R2.1 - R3.1</text>',
-    '  <text x="30" y="151" fill="#ffd16a" font-size="15" font-weight="bold">KEYED CONTROL</text>',
-    '  <text x="30" y="171" fill="#d2e4df" font-size="12">R1.2 - R3.2</text>',
-  ]
-  const previousByNet = new Map<number, number>()
-  for (const [i, id] of ids.entries()) {
-    if (!id) continue
-    const previous = previousByNet.get(id)
-    if (previous !== undefined) {
-      const [x1, y1] = points[previous]!
-      const [x2, y2] = points[i]!
-      const color = id === ids[1] ? "#ffd16a" : "#54e1f5"
-      const path =
-        previous === 1 && i === 5
-          ? `M ${x1} ${y1} V 199 H ${x2} V ${y2}`
-          : `M ${x1} ${y1} L ${x2} ${y2}`
-      lines.push(
-        `  <path d="${path}" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="8 5" stroke-linejoin="round"/>`,
-      )
-    }
-    previousByNet.set(id, i)
-  }
-  for (const [a, b] of pairs) {
-    if (linked(a, b)) continue
-    const [x1, y1] = points[a]
-    const [x2, y2] = points[b]
-    const x = (x1 + x2) / 2
-    const y = a === 1 ? 199 : (y1 + y2) / 2
-    lines.push(
-      `  <path d="M ${x - 7} ${y - 7} l 14 14 M ${x + 7} ${y - 7} l -14 14" stroke="#ff7777" stroke-width="3" stroke-linecap="round"/>`,
-      `  <text x="${x}" y="${y - 13}" text-anchor="middle" fill="#ff8989" font-size="12" font-weight="bold">MISSING</text>`,
-    )
-  }
-  for (const [i, [x, y]] of points.entries()) {
-    const id = ids[i] ?? 0
-    const unused = i === 3 && id === 0
-    const color = unused
-      ? "#667b75"
-      : id === 0
-        ? "#ff7777"
-        : id === ids[1]
-          ? "#ffd16a"
-          : "#54e1f5"
-    const label = unused
-      ? "unused"
-      : id === 0
-        ? "no net"
-        : expected
-          ? i % 2 === 0
-            ? "signal"
-            : "control"
-          : `net ${id}`
-    lines.push(
-      `  <text x="${x}" y="${y - 22}" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="bold">R${Math.floor(i / 2) + 1}.${(i % 2) + 1}</text>`,
-      `  <rect x="${x - 35}" y="${y - 15}" width="70" height="30" rx="4" fill="#18382f" stroke="${color}" stroke-width="2"/>`,
-      `  <text x="${x}" y="${y + 4}" text-anchor="middle" fill="${color}" font-size="12" font-weight="bold">${label}</text>`,
-    )
-  }
-  lines.push("</g>")
-  return lines
-}
-
-function renderSnapshot(ids: number[]) {
-  return [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="560" viewBox="0 0 760 560" font-family="Arial, sans-serif">',
-    '  <rect width="760" height="560" fill="#091b16"/>',
-    '  <text x="20" y="27" fill="#ffffff" font-size="21" font-weight="bold">Issue #31 - Unrouted source trace connectivity</text>',
-    '  <text x="20" y="47" fill="#d2e4df" font-size="13">Dashed lines = shared net (ratsnest), not routed copper. Red X = missing expected link.</text>',
-    ...renderPanel([1, 2, 1, 0, 1, 2], true),
-    ...renderPanel(ids, false),
-    '  <text x="20" y="543" fill="#d2e4df" font-size="12">Connectivity diagram from serialized KiCad pad net IDs; not a native KiCad screenshot.</text>',
-    "</svg>",
-    "",
-  ].join("\n")
-}
-
-test("visual snapshot of exported unrouted pad connectivity", () => {
-  const pcb = exportPcb()
+test("render actual source and exported PCB with ratsnest", async () => {
+  const circuitJson = createCircuitJson()
+  const converter = new CircuitJsonToKicadPcbConverter(circuitJson)
+  converter.runUntilFinished()
+  const kicadFileContent = converter.getOutputString()
+  const pcb = parseKicadPcb(kicadFileContent)
   expect(pcb.segments).toHaveLength(0)
-  const svg = renderSnapshot(getPadNetIds(pcb))
-  expect(svg).toBe(
-    readFileSync(
-      new URL(
-        "./__snapshots__/repro31-ratsnest-source-traces.snap.svg",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  )
-})
+
+  // KiCad's layer plot does not include airwires. Re-import the actual
+  // serialized KiCad file and render its PCB with the standard ratsnest renderer.
+  const importer = new KicadToCircuitJsonConverter()
+  importer.addFile("repro31.kicad_pcb", kicadFileContent)
+  importer.runUntilFinished()
+  const exportedCircuitJson = importer.getOutput()
+
+  const options = {
+    shouldDrawRatsNest: true,
+    includeVersion: false,
+    width: 800,
+    height: 400,
+  }
+  const sourceSvg = convertCircuitJsonToPcbSvg(circuitJson, options)
+  const exportedSvg = convertCircuitJsonToPcbSvg(exportedCircuitJson, options)
+  expect(sourceSvg).toContain("pcb_rats_nest")
+  expect(exportedSvg).toContain("pcb_rats_nest")
+
+  const sourcePng = await sharp(Buffer.from(sourceSvg)).png().toBuffer()
+  const exportedPng = await sharp(Buffer.from(exportedSvg)).png().toBuffer()
+  const comparison = await stackCircuitJsonKicadPngs(sourcePng, exportedPng)
+  const snapshot = await sharp(comparison).png({ palette: true }).toBuffer()
+
+  // Temporarily expose the generated snapshot bytes for the initial golden
+  // fixture to be collected from the CI run. No source/credentials are logged.
+  if (process.env.CI) {
+    const encoded = snapshot.toString("base64")
+    for (let i = 0; i < encoded.length; i += 2048) {
+      console.log(`REPRO31_PNG:${i}:${encoded.slice(i, i + 2048)}`)
+    }
+    console.log(`REPRO31_PNG_LENGTH:${encoded.length}`)
+  }
+  await expect(snapshot).toMatchPngSnapshot(import.meta.path)
+}, 60_000)
+
 
 test("unkeyed traces reuse a connected keyed net", () => {
   const circuitJson = createCircuitJson()
@@ -281,8 +214,8 @@ test("routed copper reuses the inferred source trace net", () => {
     pcb_trace_id: "pcb_trace_ab",
     source_trace_id: "source_trace_ab",
     route: [
-      { route_type: "wire", x: -4.6, y: 0, width: 0.25, layer: "top" },
-      { route_type: "wire", x: -0.6, y: 0, width: 0.25, layer: "top" },
+      { route_type: "wire", x: -4, y: 0.7, width: 0.25, layer: "top" },
+      { route_type: "wire", x: 0, y: 1.7, width: 0.25, layer: "top" },
     ],
   })
   const pcb = exportPcb(circuitJson)
