@@ -54,7 +54,7 @@ test("repro: rounded solder paste gets its own footprint name", () => {
         "roundrectRatio": undefined,
       },
       {
-        "libraryLink": "tscircuit:solderpaste_top_rect_width1.4mm_height1.05mm",
+        "libraryLink": "tscircuit:solderpaste_top_rect_width1.4mm_height1.05mm_cornerRadius0.28mm",
         "padShape": "roundrect",
         "roundrectRatio": 0.26666666666666666,
       },
