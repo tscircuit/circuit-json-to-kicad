@@ -8,6 +8,9 @@ const normalizePolygonPoints = (points: Point[], origin: Point): Point[] =>
     y: point.y - origin.y,
   }))
 
+const getCornerRadiusSuffix = (cornerRadius?: number): string =>
+  cornerRadius ? `_cornerRadius${cornerRadius}mm` : ""
+
 export const getSolderPasteLibraryLink = (paste: PcbSolderPaste): string => {
   const prefix = `tscircuit:solderpaste_${paste.layer}_${paste.shape}`
 
@@ -15,10 +18,11 @@ export const getSolderPasteLibraryLink = (paste: PcbSolderPaste): string => {
     case "circle":
       return `${prefix}_diameter${paste.radius * 2}mm`
     case "rect":
+      return `${prefix}_width${paste.width}mm_height${paste.height}mm${getCornerRadiusSuffix(paste.corner_radius)}`
     case "oval":
       return `${prefix}_width${paste.width}mm_height${paste.height}mm`
     case "rotated_rect":
-      return `${prefix}_width${paste.width}mm_height${paste.height}mm_ccwRotation${paste.ccw_rotation}deg`
+      return `${prefix}_width${paste.width}mm_height${paste.height}mm${getCornerRadiusSuffix(paste.corner_radius)}_ccwRotation${paste.ccw_rotation}deg`
     case "pill":
       return `${prefix}_width${paste.width}mm_height${paste.height}mm_radius${getResolvedPillRadius(paste)}mm`
     case "rotated_pill":
