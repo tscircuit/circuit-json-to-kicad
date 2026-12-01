@@ -49,6 +49,10 @@ const kicadPcbContent = converter.getOutputString()
 Bun.write("output.kicad_pcb", kicadPcbContent)
 ```
 
+Built-in footprints include 3D model references at `${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/<footprint>.step` by default. The converter does not download or embed these files: place the matching STEP files under `3dmodels/tscircuit_builtin.3dshapes/` next to the board, or use `tsci export -f kicad_zip` to export a project with the model files included.
+
+Pass `{ includeBuiltin3dModels: false }` to omit built-in model references. User-provided model paths are preserved by default; explicitly passing `{ includeBuiltin3dModels: true }` also rewrites those paths for project archive packaging.
+
 ### Generating a KiCad Project
 
 ```typescript

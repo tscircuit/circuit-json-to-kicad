@@ -26,6 +26,8 @@ export class GenerateKicadSchAndPcbStage extends ConverterStage<
     // Generate PCB to extract footprints
     const pcbConverter = new CircuitJsonToKicadPcbConverter(
       this.ctx.circuitJson,
+      // Let footprint extraction generate its own library-relative model paths.
+      { includeBuiltin3dModels: false },
     )
     pcbConverter.runUntilFinished()
     this.ctx.kicadPcbString = pcbConverter.getOutputString()

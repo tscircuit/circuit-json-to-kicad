@@ -15,9 +15,10 @@ import { AddGraphicsStage } from "./stages/AddGraphicsStage"
 
 export interface CircuitJsonToKicadPcbOptions {
   /**
-   * Set to true to embed "${KIPRJMOD}/3dmodels" 3D model references for
-   * builtin footprints. Enable this in the CLI zip export.
-   * Defaults to false.
+   * Include "${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/..." references
+   * for builtin footprints. Defaults to true; model files are not bundled.
+   * Explicitly setting true also rewrites user model paths for project archive
+   * packaging. When omitted, user model paths are preserved.
    */
   includeBuiltin3dModels?: boolean
   /**

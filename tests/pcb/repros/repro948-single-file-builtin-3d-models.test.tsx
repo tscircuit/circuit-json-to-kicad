@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { CircuitJsonToKicadPcbConverter } from "lib"
 import { Circuit } from "tscircuit"
 
-test.failing("repro948: single-file PCB export references builtin 3D models by default", async () => {
+test("repro948: single-file PCB export references builtin 3D models by default", async () => {
   const circuit = new Circuit()
   circuit.add(
     <board width="8mm" height="6mm" routingDisabled>
