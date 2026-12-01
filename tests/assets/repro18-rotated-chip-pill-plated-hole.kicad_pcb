@@ -3,7 +3,7 @@
   (generator circuit-json-to-kicad)
   (generator_version 0.0.1)
   (general
-    (thickness 1.4)
+    (thickness 1.6)
   )
   (paper
     A4
@@ -37,8 +37,8 @@
   (footprint
     "tscircuit:chip"
     (layer F.Cu)
-    (uuid 79d989fa-314b-7906-238f-83fa786a80fa)
-    (at 101.57511755 95.675015 270)
+    (uuid 0ef793e0-4b78-aa01-5a17-181e005925c3)
+    (at 100 100 270)
     (attr through_hole)
     (property "Reference" "U1"
       (at 0 -3 0)
@@ -101,11 +101,11 @@
       )
     )
     (pad "13" thru_hole oval
-      (at 0 0 270)
+      (at -4.324985 -1.575117549999999 270)
       (size 1.0999978 1.999996)
       (drill oval 0.5999988 1.499997)
       (layers *.Cu *.Mask)
-      (uuid 058da760-1af5-6561-305d-236245c4e163)
+      (uuid 18cae02e-696d-a3ae-45ef-98d20ab32aae)
     )
   )
   (gr_line

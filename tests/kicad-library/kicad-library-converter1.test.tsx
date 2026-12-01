@@ -89,8 +89,8 @@ test("KicadLibraryConverter with mock keyboard library", async () => {
   expect(outputKeys).toMatchInlineSnapshot(`
 [
   "footprints/my-keyboard-library.pretty/KeyHotSocket.kicad_mod",
-  "footprints/tscircuit_builtin.pretty/capacitor_cap0805.kicad_mod",
-  "footprints/tscircuit_builtin.pretty/diode_0603.kicad_mod",
+  "footprints/tscircuit_builtin.pretty/capacitor_cap0805_nonpolarized.kicad_mod",
+  "footprints/tscircuit_builtin.pretty/diode_diode0603.kicad_mod",
   "footprints/tscircuit_builtin.pretty/resistor_res0402.kicad_mod",
   "fp-lib-table",
   "sym-lib-table",
@@ -133,7 +133,7 @@ test("KicadLibraryConverter with mock keyboard library", async () => {
       (attr smd)
       (embedded_fonts no)
       (property "Reference" "REF**"
-        (at 0 -4.34 0)
+        (at 0 -6.18 0)
         (layer F.SilkS)
         (uuid 521fe180-3a89-2d01-38cd-c47e53db4a03)
         (effects
@@ -144,7 +144,7 @@ test("KicadLibraryConverter with mock keyboard library", async () => {
         )
       )
       (property "Value" "Val**"
-        (at 0 4.34 0)
+        (at 0 2.5 0)
         (layer F.Fab)
         (uuid 59786640-408c-b2ff-256e-33c27496e57d)
         (effects
@@ -181,7 +181,7 @@ test("KicadLibraryConverter with mock keyboard library", async () => {
       (fp_text
         user
         "SW"
-        (at 0.6350000000000002 -6.16 0)
+        (at 0 -8 0)
         (layer F.SilkS)
         (effects
           (font
@@ -191,31 +191,31 @@ test("KicadLibraryConverter with mock keyboard library", async () => {
         )
       )
       (pad "1" smd rect
-        (at -3.175 -0.7000000000000002 0)
+        (at -3.81 -2.54 0)
         (size 2.5 1.2)
         (layers F.Cu F.Mask)
         (uuid 633a4dec-1f37-b14c-24ca-eb5468cd87f4)
       )
       (pad "2" smd rect
-        (at 3.1750000000000003 -3.24 0)
+        (at 2.54 -5.08 0)
         (size 2.5 1.2)
         (layers F.Cu F.Mask)
         (uuid 07e0ff52-4be3-9bf2-7019-c76e2c172ace)
       )
       (pad "" smd rect
-        (at -3.175 -0.7000000000000002 0)
+        (at -3.81 -2.54 0)
         (size 1.75 0.84)
         (layers F.Paste)
         (uuid 6c2be560-3f08-1c01-11e4-52a21b3f76bd)
       )
       (pad "" smd rect
-        (at 3.1750000000000003 -3.24 0)
+        (at 2.54 -5.08 0)
         (size 1.75 0.84)
         (layers F.Paste)
         (uuid 1a59d540-477d-9e9f-74a1-67fe5e3acea3)
       )
       (pad "" np_thru_hole circle
-        (at 0.6350000000000002 1.8399999999999999 0)
+        (at 0 0 0)
         (size 4 4)
         (drill 4)
         (layers *.Cu *.Mask)
