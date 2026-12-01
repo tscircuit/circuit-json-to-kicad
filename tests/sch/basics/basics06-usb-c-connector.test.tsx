@@ -10,6 +10,15 @@ import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapsh
 import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadPngs"
 import usbCC165948CircuitJson from "tests/assets/usb-c-C165948.circuit.json"
 
+// The parts engine may be asked by JLCPCB supplier part number or by the
+// manufacturer part number; both identify the same USB-C connector.
+const isUsbCPartRequest = (params: {
+  manufacturerPartNumber?: string
+  supplierPartNumber?: string
+}) =>
+  params.supplierPartNumber === "C165948" ||
+  params.manufacturerPartNumber === "TYPE-C-31-M-12"
+
 test("sch basics06 usb-c connector", async () => {
   const fetchPartCircuitJsonCalls: Array<{
     manufacturerPartNumber?: string
@@ -35,7 +44,7 @@ test("sch basics06 usb-c connector", async () => {
       platformFetch?: typeof fetch
     }) => {
       fetchPartCircuitJsonCalls.push(params)
-      if (params.supplierPartNumber === "C165948") {
+      if (isUsbCPartRequest(params)) {
         return usbCC165948CircuitJson as AnyCircuitElement[]
       }
       return undefined
@@ -66,11 +75,7 @@ test("sch basics06 usb-c connector", async () => {
   )
 
   expect(fetchPartCircuitJsonCalls.length).toBeGreaterThan(0)
-  expect(
-    fetchPartCircuitJsonCalls.some(
-      (call) => call.supplierPartNumber === "C165948",
-    ),
-  ).toBe(true)
+  expect(fetchPartCircuitJsonCalls.some(isUsbCPartRequest)).toBe(true)
   expect(sourcePorts.length).toBeGreaterThan(0)
   expect(schematicPorts.length).toBeGreaterThan(0)
 

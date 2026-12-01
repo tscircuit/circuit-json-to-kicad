@@ -30,11 +30,11 @@
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
     "@tscircuit/common": "^0.0.5",
-    "@tscircuit/core": "^0.0.2203",
+    "@tscircuit/core": "^0.0.2495",
     "@types/bun": "latest",
     "@types/earcut": "^3.0.0",
-    "circuit-json": "^0.0.547",
-    "circuit-json-to-gltf": "0.0.118",
+    "circuit-json": "^0.0.565",
+    "circuit-json-to-gltf": "^0.0.169",
     "earcut": "^3.0.2",
     "format-si-unit": "^0.0.14",
     "jszip": "^3.10.1",
@@ -44,10 +44,10 @@
     "poppygl": "0.0.27",
     "sharp": "^0.34.4",
     "transformation-matrix": "^3.1.0",
-    "tscircuit": "^0.0.3014",
+    "tscircuit": "^0.0.3306",
     "tscircuit-latest": "npm:tscircuit@0.0.2460",
     "tsup": "^8.5.0",
-    "@tscircuit/circuit-json-util": "^0.0.131"
+    "@tscircuit/circuit-json-util": "^0.0.137"
   },
   "peerDependencies": {
     "typescript": "^5"

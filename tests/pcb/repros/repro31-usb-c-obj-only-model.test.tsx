@@ -46,11 +46,11 @@ test("pcb repro31 derives and embeds an EasyEDA STEP sibling for OBJ-only USB-C"
   })
   converter.runUntilFinished()
   const pcb = converter.getOutput()
-  expect(pcb.footprints).toHaveLength(9)
+  expect(pcb.footprints).toHaveLength(1)
   const connectorFootprint = pcb.footprints.find(
     (footprint) => footprint.models.length === 1,
   )!
-  expect(connectorFootprint.fpPads).toHaveLength(38)
+  expect(connectorFootprint.fpPads).toHaveLength(46)
   expect(connectorFootprint.models).toHaveLength(1)
   const stepUrl =
     "https://modelcdn.tscircuit.com/easyeda_models/assets/C165948.step"
