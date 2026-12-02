@@ -6,6 +6,48 @@ import { ConverterStage, type ConverterContext } from "../../types"
 
 const DEFAULT_LINE_WIDTH_MM = 0.254
 
+const SPLIT_EPSILON = 1e-6
+
+type EdgePoint = { x: number; y: number }
+
+/**
+ * Split an axis-aligned edge at every point that lies strictly inside it
+ */
+export const splitEdgeAtPoints = (
+  edge: { from: EdgePoint; to: EdgePoint },
+  points: EdgePoint[],
+): Array<{ from: EdgePoint; to: EdgePoint }> => {
+  const { from, to } = edge
+  const isVertical = Math.abs(from.x - to.x) < SPLIT_EPSILON
+  const isHorizontal = Math.abs(from.y - to.y) < SPLIT_EPSILON
+  if (!isVertical && !isHorizontal) return [edge]
+
+  const along = (p: EdgePoint) => (isVertical ? p.y : p.x)
+  const lo = Math.min(along(from), along(to))
+  const hi = Math.max(along(from), along(to))
+  const interior = points
+    .filter((p) =>
+      isVertical
+        ? Math.abs(p.x - from.x) < SPLIT_EPSILON
+        : Math.abs(p.y - from.y) < SPLIT_EPSILON,
+    )
+    .filter(
+      (p) => along(p) > lo + SPLIT_EPSILON && along(p) < hi - SPLIT_EPSILON,
+    )
+    .map((p) => (isVertical ? { x: from.x, y: p.y } : { x: p.x, y: from.y }))
+    .sort((a, b) =>
+      along(from) <= along(to) ? along(a) - along(b) : along(b) - along(a),
+    )
+  if (interior.length === 0) return [edge]
+
+  const stops = [from, ...interior, to]
+  const result: Array<{ from: EdgePoint; to: EdgePoint }> = []
+  for (let i = 0; i < stops.length - 1; i++) {
+    result.push({ from: stops[i]!, to: stops[i + 1]! })
+  }
+  return result
+}
+
 /**
  * Adds schematic traces (wires) and junctions to the schematic
  */
@@ -31,12 +73,20 @@ export class AddSchematicTracesStage extends ConverterStage<
     const wires: Wire[] = []
     const junctions: Junction[] = []
 
+    // Net labels can be anchored partway along a trace edge. KiCad only
+    // connects a power symbol's pin at a wire endpoint, so split edges there.
+    const labelAnchors = db.schematic_net_label
+      .list()
+      .map((label) => label.anchor_position)
+      .filter((p): p is { x: number; y: number } => Boolean(p))
+
     // Process each trace
     for (const schematicTrace of schematicTraces) {
       // Add wires for each edge in the trace
       for (const edge of schematicTrace.edges) {
-        const wire = this.createWireFromEdge(edge)
-        wires.push(wire)
+        for (const subEdge of splitEdgeAtPoints(edge, labelAnchors)) {
+          wires.push(this.createWireFromEdge(subEdge))
+        }
       }
 
       // Add junctions at junction points
