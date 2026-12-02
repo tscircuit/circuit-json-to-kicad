@@ -7,9 +7,10 @@ import {
   type SchematicConnectionGrid,
 } from "./schematicCoordinates"
 import { createTextEffects } from "../symbols-stage-converters/createTextEffects"
+import { findInlineLabelAttachment } from "./inlineNetLabelConnectivity"
 import { getTextJustificationFromAnchor } from "./getTextJustificationFromAnchor"
 
-/** Convert trace-backed text at its supplied wire attachment to a local label. */
+/** Convert nearby trace-backed net text to an electrical label on its wire. */
 export function createInlineTraceLabel({
   text,
   db,
@@ -23,13 +24,12 @@ export function createInlineTraceLabel({
   fontSize: number
   connectionGrid?: SchematicConnectionGrid
 }): Label | undefined {
-  if (!text.source_trace_id || !db.source_trace.get(text.source_trace_id)) {
-    return undefined
-  }
+  const attachment = findInlineLabelAttachment(text, db)
+  if (!attachment) return undefined
 
   const { x, y } = transformSchematicConnectionPoint({
     transform: transform,
-    point: text.position,
+    point: attachment,
     grid: connectionGrid,
   })
   const effects = createTextEffects(fontSize, false)

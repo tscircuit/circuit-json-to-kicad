@@ -7,7 +7,7 @@ import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadP
 import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapshot"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test.failing("repro549: an unlabeled coalesced wire joins the named stub in KiCad", async () => {
+test("repro549: an unlabeled coalesced wire joins the named stub in KiCad", async () => {
   const generated = await getDisconnectedNetCircuit()
   // Reproduce the legacy shape described in #549: the two-pin wire has a
   // synthetic trace ID and a connectivity key, but only the remote stub has text.
@@ -57,8 +57,13 @@ test.failing("repro549: an unlabeled coalesced wire joins the named stub in KiCa
       net.pins.some((pin) => ["R1.2", "R2.1", "R3.1"].includes(pin)),
     ),
   ).toEqual([{ name: "/SIGNAL", pins: ["R1.2", "R2.1", "R3.1"] }])
+  const violations = await readSchematicErc(output)
+  // Only the three deliberately open outer resistor pins remain disconnected.
   expect(
-    (await readSchematicErc(output)).filter(
+    violations.filter((type) => type === "pin_not_connected"),
+  ).toHaveLength(3)
+  expect(
+    violations.filter(
       (type) => !["lib_symbol_issues", "pin_not_connected"].includes(type),
     ),
   ).toEqual([])
