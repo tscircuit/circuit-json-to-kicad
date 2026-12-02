@@ -46,10 +46,15 @@ test("pcb output contains expected model block for cadModel positionOffset", asy
   await circuit.renderUntilSettled()
   const circuitJson = circuit.getCircuitJson()
 
-  const pcbConverter = new CircuitJsonToKicadPcbConverter(circuitJson as any, {
+  const packagingOptions = {
     includeBuiltin3dModels: true,
+    rewriteUserModelPaths: true,
     projectName: "index",
-  })
+  }
+  const pcbConverter = new CircuitJsonToKicadPcbConverter(
+    circuitJson as any,
+    packagingOptions,
+  )
   pcbConverter.runUntilFinished()
   const pcbString = pcbConverter.getOutputString()
 

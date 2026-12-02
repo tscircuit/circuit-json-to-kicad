@@ -39,11 +39,16 @@ test("pcb repro31 derives and embeds an EasyEDA STEP sibling for OBJ-only USB-C"
   expect(cad.model_wrl_url).toBeUndefined()
   expect(cad.footprinter_string).toBeUndefined()
 
-  // Enable model packaging so the repro is not caused by its default being off.
-  const converter = new CircuitJsonToKicadPcbConverter(circuitJson, {
+  // Enable references and rewrite user paths for model packaging.
+  const packagingOptions = {
     includeBuiltin3dModels: true,
+    rewriteUserModelPaths: true,
     projectName: "usb-c-obj-only",
-  })
+  }
+  const converter = new CircuitJsonToKicadPcbConverter(
+    circuitJson,
+    packagingOptions,
+  )
   converter.runUntilFinished()
   const pcb = converter.getOutput()
   expect(pcb.footprints).toHaveLength(9)
