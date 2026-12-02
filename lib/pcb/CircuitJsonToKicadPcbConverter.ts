@@ -17,10 +17,15 @@ export interface CircuitJsonToKicadPcbOptions {
   /**
    * Include "${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/..." references
    * for builtin footprints. Defaults to true; model files are not bundled.
-   * Explicitly setting true also rewrites user model paths for project archive
-   * packaging. When omitted, user model paths are preserved.
+   * Does not affect user-provided model paths.
    */
   includeBuiltin3dModels?: boolean
+  /**
+   * Rewrite user-provided model paths into "${KIPRJMOD}/3dmodels/..." and
+   * collect their source paths for packaging. Defaults to false.
+   * Enable this when the caller also packages the referenced model files.
+   */
+  rewriteUserModelPaths?: boolean
   /**
    * Project name used as the .3dshapes folder for user-provided models.
    * e.g. "index" → "3dmodels/index.3dshapes/{filename}"
@@ -76,6 +81,7 @@ export class CircuitJsonToKicadPcbConverter {
       new AddNetsStage(circuitJson, this.ctx),
       new AddFootprintsStage(circuitJson, this.ctx, {
         includeBuiltin3dModels: options?.includeBuiltin3dModels,
+        rewriteUserModelPaths: options?.rewriteUserModelPaths,
       }),
       new AddTracesStage(circuitJson, this.ctx),
       new AddViasStage(circuitJson, this.ctx),
@@ -115,8 +121,9 @@ export class CircuitJsonToKicadPcbConverter {
   }
 
   /**
-   * Returns CDN URLs for 3D model files needed by builtin footprints in this PCB.
-   * The CLI can use these to download and include the models in the project zip.
+   * Returns source paths for referenced builtin models and, when
+   * rewriteUserModelPaths is enabled, user-provided models. Callers must load
+   * these files separately; generating a PCB does not download or copy them.
    */
   getModel3dSourcePaths(): string[] {
     return this.ctx.pcbModel3dSourcePaths ?? []

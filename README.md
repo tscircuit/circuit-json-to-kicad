@@ -51,7 +51,9 @@ Bun.write("output.kicad_pcb", kicadPcbContent)
 
 Built-in footprints include 3D model references at `${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/<footprint>.step` by default. The converter does not download or embed these files: place the matching STEP files under `3dmodels/tscircuit_builtin.3dshapes/` next to the board, or use `tsci export -f kicad_zip` to export a project with the model files included.
 
-Pass `{ includeBuiltin3dModels: false }` to omit built-in model references. User-provided model paths are preserved by default; explicitly passing `{ includeBuiltin3dModels: true }` also rewrites those paths for project archive packaging.
+Pass `{ includeBuiltin3dModels: false }` to omit built-in model references when the caller does not supply those assets. Passing only `{ projectName }` still includes references and does not package files.
+
+User-provided model paths are preserved whether `includeBuiltin3dModels` is omitted, `true`, or `false`. To rewrite them for project archive packaging, explicitly pass `{ rewriteUserModelPaths: true, projectName: "example" }` and use `getModel3dSourcePaths()` with `resolveAndLoadKicad3dModelFiles` to supply the referenced files. Archive exporters that previously relied on `includeBuiltin3dModels: true` to rewrite user paths must also set `rewriteUserModelPaths: true`.
 
 ### Generating a KiCad Project
 

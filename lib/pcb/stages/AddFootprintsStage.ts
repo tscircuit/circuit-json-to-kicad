@@ -107,7 +107,10 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
   constructor(
     input: CircuitJson,
     ctx: ConverterContext,
-    options?: { includeBuiltin3dModels?: boolean },
+    options?: {
+      includeBuiltin3dModels?: boolean
+      rewriteUserModelPaths?: boolean
+    },
   ) {
     super(input, ctx)
     // A standalone <via> gets a pcb_component that only holds its ports; its
@@ -131,7 +134,7 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
           !manuallyPlacedViaIds.has(component.source_component_id ?? ""),
       )
     this.includeBuiltin3dModels = options?.includeBuiltin3dModels ?? true
-    this.rewriteUserModelPaths = options?.includeBuiltin3dModels === true
+    this.rewriteUserModelPaths = options?.rewriteUserModelPaths ?? false
 
     // Imported ports may have trace membership without connectivity keys.
     for (const trace of ctx.db.source_trace.list()) {

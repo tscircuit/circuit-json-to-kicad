@@ -36,10 +36,15 @@ test("pcb converter embeds KIPRJMOD path for remote stepUrl user model", async (
   await circuit.renderUntilSettled()
   const circuitJson = circuit.getCircuitJson()
 
-  const converter = new CircuitJsonToKicadPcbConverter(circuitJson, {
+  const packagingOptions = {
     includeBuiltin3dModels: true,
+    rewriteUserModelPaths: true,
     projectName: "my_project",
-  })
+  }
+  const converter = new CircuitJsonToKicadPcbConverter(
+    circuitJson,
+    packagingOptions,
+  )
   converter.runUntilFinished()
 
   const pcbContent = converter.getOutputString()
