@@ -15,15 +15,12 @@ import { AddGraphicsStage } from "./stages/AddGraphicsStage"
 
 export interface CircuitJsonToKicadPcbOptions {
   /**
-   * Include "${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/..." references
-   * for builtin footprints. Defaults to true; model files are not bundled.
-   * Does not affect user-provided model paths.
+   * Include builtin 3D model references. Defaults to true; files are not bundled.
    */
   includeBuiltin3dModels?: boolean
   /**
-   * Rewrite user-provided model paths into "${KIPRJMOD}/3dmodels/..." and
-   * collect their source paths for packaging. Defaults to false.
-   * Enable this when the caller also packages the referenced model files.
+   * Rewrite user model paths and collect their sources for packaging.
+   * Defaults to false; callers must supply the referenced files.
    */
   rewriteUserModelPaths?: boolean
   /**
@@ -121,9 +118,8 @@ export class CircuitJsonToKicadPcbConverter {
   }
 
   /**
-   * Returns source paths for referenced builtin models and, when
-   * rewriteUserModelPaths is enabled, user-provided models. Callers must load
-   * these files separately; generating a PCB does not download or copy them.
+   * Returns CDN URLs for 3D model files needed by builtin footprints in this PCB.
+   * The CLI can use these to download and include the models in the project zip.
    */
   getModel3dSourcePaths(): string[] {
     return this.ctx.pcbModel3dSourcePaths ?? []
