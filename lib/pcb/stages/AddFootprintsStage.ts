@@ -51,8 +51,8 @@ import { convertSolderPaste } from "./footprints-stage-converters/convertSolderP
 export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
   private componentsProcessed = 0
   private pcbComponents: any[] = []
-  private includeBuiltin3dModels: boolean
-  private rewriteUserModelPaths: boolean
+  private readonly includeBuiltin3dModels: boolean
+  private readonly rewriteUserModelPaths: boolean
   private sourcePortNetKeys: Record<string, string[]> = Object.create(null)
 
   private getNetInfoForPcbPort(pcbPortId?: string): PcbNetInfo | undefined {
@@ -493,10 +493,10 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
           footprint.models = models.map((model) => {
             if (!model.path) return model
             const filename = getBasename(model.path)
-            const isRemote =
+            const isBuiltinModel =
               model.path.startsWith("http://modelcdn.tscircuit.com") ||
               model.path.startsWith("https://modelcdn.tscircuit.com")
-            const folderName = isRemote
+            const folderName = isBuiltinModel
               ? "tscircuit_builtin"
               : (this.ctx.projectName ?? filename.replace(/\.[^.]+$/, ""))
             const newModel = new FootprintModel(

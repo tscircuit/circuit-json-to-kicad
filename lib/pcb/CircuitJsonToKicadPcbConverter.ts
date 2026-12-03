@@ -76,10 +76,7 @@ export class CircuitJsonToKicadPcbConverter {
     this.pipeline = [
       new InitializePcbStage(circuitJson, this.ctx),
       new AddNetsStage(circuitJson, this.ctx),
-      new AddFootprintsStage(circuitJson, this.ctx, {
-        includeBuiltin3dModels: options?.includeBuiltin3dModels,
-        rewriteUserModelPaths: options?.rewriteUserModelPaths,
-      }),
+      new AddFootprintsStage(circuitJson, this.ctx, options),
       new AddTracesStage(circuitJson, this.ctx),
       new AddViasStage(circuitJson, this.ctx),
       new AddCopperPoursStage(circuitJson, this.ctx),
