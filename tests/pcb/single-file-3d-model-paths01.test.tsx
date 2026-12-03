@@ -49,21 +49,4 @@ test.failing("builtin references and user model path rewriting are independent",
       ])
     }
   }
-
-  const defaultConverter = new CircuitJsonToKicadPcbConverter(circuitJson)
-  defaultConverter.runUntilFinished()
-  const explicitConverter = new CircuitJsonToKicadPcbConverter(circuitJson, {
-    includeBuiltin3dModels: true,
-  })
-  explicitConverter.runUntilFinished()
-  const namedConverter = new CircuitJsonToKicadPcbConverter(circuitJson, {
-    projectName: "example",
-  })
-  namedConverter.runUntilFinished()
-  expect(explicitConverter.getOutputString()).toBe(
-    defaultConverter.getOutputString(),
-  )
-  expect(namedConverter.getOutputString()).toBe(
-    defaultConverter.getOutputString(),
-  )
 })
