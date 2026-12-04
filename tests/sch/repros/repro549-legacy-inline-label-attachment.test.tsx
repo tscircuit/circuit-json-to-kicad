@@ -7,7 +7,7 @@ import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadP
 import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapshot"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test.failing("repro549: legacy text offsets do not disconnect inline net labels", async () => {
+test("repro549: legacy text offsets do not disconnect inline net labels", async () => {
   const circuitJson = (await getDisconnectedNetCircuit()).map((row) => {
     if (row.type !== "schematic_text") return row
     // @tscircuit/core 0.0.1892 (the reported version) placed text half a
@@ -41,8 +41,13 @@ test.failing("repro549: legacy text offsets do not disconnect inline net labels"
       net.pins.some((pin) => ["R1.2", "R2.1", "R3.1"].includes(pin)),
     ),
   ).toEqual([{ name: "/SIGNAL", pins: ["R1.2", "R2.1", "R3.1"] }])
+  const violations = await readSchematicErc(output)
+  // Only the three deliberately open outer resistor pins remain disconnected.
   expect(
-    (await readSchematicErc(output)).filter(
+    violations.filter((type) => type === "pin_not_connected"),
+  ).toHaveLength(3)
+  expect(
+    violations.filter(
       (type) => !["lib_symbol_issues", "pin_not_connected"].includes(type),
     ),
   ).toEqual([])

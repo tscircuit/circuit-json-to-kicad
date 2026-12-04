@@ -25,6 +25,7 @@ import {
 import { applyToPoint } from "transformation-matrix"
 import { ConverterStage } from "../../types"
 import { getSchematicArcPoints } from "../getSchematicArcPoints"
+import { completeInlineNetLabels } from "./utils/inlineNetLabelConnectivity"
 import { createInlineTraceLabel } from "./utils/createInlineTraceLabel"
 import { getTextJustificationFromAnchor } from "./utils/getTextJustificationFromAnchor"
 import { hasComponentLevelSymbolPrimitives } from "./utils/hasComponentLevelSymbolPrimitives"
@@ -312,6 +313,8 @@ export class AddSchematicGraphicsStage extends ConverterStage<
       kicadSch.texts = texts
       kicadSch.labels = labels
     }
+
+    completeInlineNetLabels(this.ctx, DEFAULT_SECTION_TEXT_SIZE_MM)
 
     this.finished = true
   }
