@@ -204,7 +204,14 @@ export class AddViasStage extends ConverterStage<CircuitJson, KicadPcb> {
     }
 
     // AddNetsStage has populated the element-to-net map before this stage runs.
-    this.pcbVias ??= this.collectPcbVias()
+    if (!this.pcbVias) {
+      this.pcbVias = this.collectPcbVias()
+      // Process every via and allow one final step to mark the stage finished.
+      this.MAX_ITERATIONS = Math.max(
+        this.MAX_ITERATIONS,
+        this.pcbVias.length + 1,
+      )
+    }
 
     if (this.viasProcessed >= this.pcbVias.length) {
       this.finished = true

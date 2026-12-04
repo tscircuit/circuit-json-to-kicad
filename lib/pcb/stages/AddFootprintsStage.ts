@@ -129,6 +129,11 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
         (component) =>
           !manuallyPlacedViaIds.has(component.source_component_id ?? ""),
       )
+    // Process every component and allow one final step to mark the stage finished.
+    this.MAX_ITERATIONS = Math.max(
+      this.MAX_ITERATIONS,
+      this.pcbComponents.length + 1,
+    )
     this.includeBuiltin3dModels = options?.includeBuiltin3dModels ?? false
 
     // Imported ports may have trace membership without connectivity keys.
