@@ -86,6 +86,11 @@ export class AddStandalonePcbElements extends ConverterStage<
         (paste) => !paste.pcb_component_id && !paste.pcb_smtpad_id,
       ),
     ]
+    // Process every standalone element and allow one final step to mark the stage finished.
+    this.MAX_ITERATIONS = Math.max(
+      this.MAX_ITERATIONS,
+      this.unprocessedElements.length + 1,
+    )
   }
 
   override _step(): void {
