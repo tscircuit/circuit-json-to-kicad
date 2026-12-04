@@ -276,12 +276,11 @@ export class AddStandalonePcbElements extends ConverterStage<
 
   private getHoleLibraryLink(hole: PcbHole): string {
     const { hole_shape: shape } = hole
-    if (shape === "circle") {
+    if (shape === "circle" || shape === "square") {
       return `tscircuit:hole_${shape}_holeDiameter${hole.hole_diameter}mm`
     }
-    if (shape === "pill" || shape === "oval") {
-      const h = hole
-      return `tscircuit:hole_${shape}_holeWidth${h.hole_width}mm_holeHeight${h.hole_height}mm`
+    if (shape === "pill" || shape === "oval" || shape === "rect") {
+      return `tscircuit:hole_${shape}_holeWidth${hole.hole_width}mm_holeHeight${hole.hole_height}mm`
     }
     if (shape === "rotated_pill") {
       return `tscircuit:hole_${shape}_holeWidth${hole.hole_width}mm_holeHeight${hole.hole_height}mm_ccwRotation${hole.ccw_rotation}deg`
@@ -344,7 +343,20 @@ export class AddStandalonePcbElements extends ConverterStage<
       "width" in pcbPad &&
       "height" in pcbPad
     ) {
-      return `tscircuit:smtpad_${pcbPad.shape}_width${pcbPad.width}mm_height${pcbPad.height}mm`
+      let link = `tscircuit:smtpad_${pcbPad.shape}_width${pcbPad.width}mm_height${pcbPad.height}mm`
+      if (pcbPad.shape === "rotated_rect" && pcbPad.ccw_rotation) {
+        link += `_ccwRotation${pcbPad.ccw_rotation}deg`
+      }
+      if ("corner_radius" in pcbPad && pcbPad.corner_radius) {
+        link += `_cornerRadius${pcbPad.corner_radius}mm`
+      }
+      return link
+    }
+    if (pcbPad.shape === "pill") {
+      return `tscircuit:smtpad_pill_width${pcbPad.width}mm_height${pcbPad.height}mm_radius${pcbPad.radius}mm`
+    }
+    if (pcbPad.shape === "rotated_pill") {
+      return `tscircuit:smtpad_rotated_pill_width${pcbPad.width}mm_height${pcbPad.height}mm_radius${pcbPad.radius}mm_ccwRotation${pcbPad.ccw_rotation}deg`
     }
     return "tscircuit:smtpad"
   }
