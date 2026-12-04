@@ -35,7 +35,7 @@ beforeAll(async () => {
   ).toMatchSvgSnapshot(import.meta.path)
 })
 
-test.failing("standalone paste library names distinguish rounded and sharp geometry", () => {
+test("standalone paste library names distinguish rounded and sharp geometry", () => {
   const names = pcb.footprints.map((footprint) => footprint.libraryLink)
   expect(names[1]).not.toBe(names[0])
   expect(names[2]).toBe(names[0])
