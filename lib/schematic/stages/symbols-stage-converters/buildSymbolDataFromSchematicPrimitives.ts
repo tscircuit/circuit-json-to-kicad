@@ -157,6 +157,7 @@ export function buildSymbolDataFromSchematicPrimitives(params: {
       fill: circle.is_filled ?? false,
       fillColor: circle.fill_color,
       strokeWidth: circle.stroke_width,
+      isDashed: circle.is_dashed,
     })
   }
 
@@ -169,6 +170,7 @@ export function buildSymbolDataFromSchematicPrimitives(params: {
         { x: line.x2 ?? 0, y: line.y2 ?? 0 },
       ],
       strokeWidth: line.stroke_width,
+      isDashed: line.is_dashed,
     })
   }
 
@@ -181,6 +183,7 @@ export function buildSymbolDataFromSchematicPrimitives(params: {
         fill: path.is_filled ?? false,
         fillColor: path.fill_color,
         strokeWidth: path.stroke_width,
+        isDashed: path.is_dashed,
       })
     }
   }
@@ -231,6 +234,8 @@ export function buildSymbolDataFromSchematicPrimitives(params: {
     y: text.position?.y ?? 0,
     fontSize: text.font_size ?? 0.2,
     anchor: text.anchor ?? "center",
+    rotation: text.rotation,
+    color: text.color,
   }))
 
   // Convert schematic_port to ports
