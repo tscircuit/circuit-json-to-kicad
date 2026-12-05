@@ -12,6 +12,7 @@ import { applyToPoint, rotate, type Matrix } from "transformation-matrix"
 import { createGrTextFromCircuitJson } from "./utils/CreateGrTextFromCircuitJson"
 import { circleToPolygon } from "./utils/circleToPolygon"
 import { getRectanglePoints } from "./utils/getRectanglePoints"
+import { createPathCutoutPolygons } from "./utils/path-cutout/createPathCutoutPolygons"
 import polygonClipping, { type MultiPolygon } from "polygon-clipping"
 import { signedDistanceToPolygon } from "./utils/signedDistanceToPolygon"
 import {
@@ -299,6 +300,12 @@ export class AddGraphicsStage extends ConverterStage<CircuitJson, KicadPcb> {
           cutoutPolys.push([
             [cutout.points.map((point) => toKicadPoint(point, c2kMatPcb))],
           ])
+        } else if (cutout.shape === "path") {
+          for (const polygon of createPathCutoutPolygons(cutout)) {
+            cutoutPolys.push([
+              [polygon.map((point) => toKicadPoint(point, c2kMatPcb))],
+            ])
+          }
         }
       }
 
@@ -411,36 +418,6 @@ export class AddGraphicsStage extends ConverterStage<CircuitJson, KicadPcb> {
 
             appendGraphicLine(kicadPcb, edgeLine)
           }
-        }
-      }
-    }
-
-    const pcbCutouts = (this.ctx.db.pcb_cutout?.list() as PcbCutout[]) || []
-
-    // Independent edge.cuts for path cutouts, since polygon-clipping doesn't handle paths natively.
-    // Polygon, rect, and circle cutouts were already subtracted from the board outline.
-    for (const cutout of pcbCutouts) {
-      if (cutout.shape === "path") {
-        if (!cutout.route || cutout.route.length < 2) continue
-
-        for (let i = 0; i < cutout.route.length - 1; i++) {
-          const startPoint = cutout.route[i]
-          const endPoint = cutout.route[i + 1]
-
-          if (!startPoint || !endPoint) continue
-
-          const transformedStart = applyToPoint(c2kMatPcb, startPoint)
-          const transformedEnd = applyToPoint(c2kMatPcb, endPoint)
-
-          appendGraphicLine(
-            kicadPcb,
-            new GrLine({
-              start: transformedStart,
-              end: transformedEnd,
-              layer: "Edge.Cuts",
-              width: edgeCutsWidth,
-            }),
-          )
         }
       }
     }
