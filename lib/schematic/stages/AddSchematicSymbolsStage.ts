@@ -32,6 +32,7 @@ import {
   getTextJustificationFromAnchor,
   type TextJustification,
 } from "./utils/getTextJustificationFromAnchor"
+import { resolveSchematicComponentDnp } from "./utils/resolveSchematicComponentDnp"
 
 const DEFAULT_PROPERTY_FONT_SIZE = 1.27
 
@@ -59,6 +60,12 @@ export class AddSchematicSymbolsStage extends ConverterStage<
     }
 
     const symbols: SchematicSymbol[] = []
+    const unplacedSourceComponentIds = new Set<string>()
+    for (const pcbComponent of db.pcb_component?.list?.() ?? []) {
+      if (pcbComponent.do_not_place && pcbComponent.source_component_id) {
+        unplacedSourceComponentIds.add(pcbComponent.source_component_id)
+      }
+    }
 
     // Place each component on the schematic
     for (const schematicComponent of schematicComponents) {
@@ -97,7 +104,10 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         excludeFromSim: false,
         inBom: true,
         onBoard: true,
-        dnp: false,
+        dnp: resolveSchematicComponentDnp({
+          schematicComponent,
+          unplacedSourceComponentIds,
+        }),
         uuid: uuid,
         // Circuit JSON already supplies the intended field positions. Marking
         // these fields as autoplaced lets KiCad rearrange them on load and
