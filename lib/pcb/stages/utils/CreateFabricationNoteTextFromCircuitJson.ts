@@ -1,12 +1,7 @@
 import type { PcbFabricationNoteText, PcbNoteText } from "circuit-json"
-import {
-  At,
-  GrText,
-  TextEffects,
-  TextEffectsFont,
-  TextEffectsJustify,
-} from "kicadts"
+import { At, GrText, TextEffects, TextEffectsFont } from "kicadts"
 import { applyToPoint, type Matrix } from "transformation-matrix"
+import { createPcbTextJustify } from "./CreatePcbTextJustify"
 import { generateDeterministicUuid } from "./generateDeterministicUuid"
 
 /**
@@ -37,33 +32,6 @@ export function createFabricationNoteTextFromCircuitJson({
   }
   const kicadLayer = layerMap[textElement.layer] || textElement.layer || "F.Fab"
 
-  // Map anchor_alignment to KiCad justify
-  const justify = new TextEffectsJustify()
-  const anchorAlignment = textElement.anchor_alignment || "center"
-
-  // Map circuit JSON anchor_alignment to KiCad horizontal/vertical justify
-  switch (anchorAlignment) {
-    case "top_left":
-      justify.horizontal = "left"
-      justify.vertical = "top"
-      break
-    case "top_right":
-      justify.horizontal = "right"
-      justify.vertical = "top"
-      break
-    case "bottom_left":
-      justify.horizontal = "left"
-      justify.vertical = "bottom"
-      break
-    case "bottom_right":
-      justify.horizontal = "right"
-      justify.vertical = "bottom"
-      break
-    case "center":
-      // Default is center, no justify needed
-      break
-  }
-
   const font = new TextEffectsFont()
   font.size = {
     width: textElement.font_size || 1,
@@ -72,8 +40,16 @@ export function createFabricationNoteTextFromCircuitJson({
   font.thickness = 0.15
   const textEffects = new TextEffects({ font })
 
-  // Only add justify if it's not center alignment
-  if (anchorAlignment !== "center") {
+  const isMirrored =
+    textElement.type === "pcb_note_text"
+      ? textElement.is_mirrored_from_top_view
+      : undefined
+  const justify = createPcbTextJustify({
+    anchorAlignment: textElement.anchor_alignment,
+    kicadLayer,
+    isMirrored,
+  })
+  if (justify) {
     textEffects.justify = justify
   }
 
