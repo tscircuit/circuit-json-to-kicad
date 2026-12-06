@@ -349,11 +349,11 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       referencePrefix: getReferencePrefixForComponent(sourceComp),
       symbolScale: this.ctx.kicadSchematicScaleFactor!,
     })
-    const kicadSymbolMetadata =
-      schematicComponent.metadata?.kicad_symbol ??
-      schematicSymbol.metadata?.kicad_symbol
-    if (kicadSymbolMetadata) {
-      applyKicadSymbolMetadataToSymbol(symbol, kicadSymbolMetadata)
+    if (schematicSymbol.metadata?.kicad_symbol) {
+      applyKicadSymbolMetadataToSymbol(
+        symbol,
+        schematicSymbol.metadata.kicad_symbol,
+      )
     }
     return symbol
   }
