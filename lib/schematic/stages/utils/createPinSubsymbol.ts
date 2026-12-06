@@ -152,6 +152,8 @@ function validateInferredPinNumbers(
   return inferredPinNumbers
 }
 
+export const DEFAULT_CUSTOM_SYMBOL_PIN_LENGTH = 0.01
+
 /**
  * Create the pin subsymbol for a KiCad library symbol
  */
@@ -163,6 +165,7 @@ export function createPinSubsymbol({
   schematicPorts,
   sourcePorts,
   c2kMatSch,
+  customSymbolPinLength,
 }: {
   libId: string
   symbolData: SymbolData
@@ -171,14 +174,16 @@ export function createPinSubsymbol({
   schematicPorts: SchematicPort[]
   sourcePorts: SourcePort[]
   c2kMatSch: Matrix
+  customSymbolPinLength?: number
 }): SchematicSymbol {
   const pinSymbol = new SchematicSymbol({
     libraryId: `${libId.split(":")[1]}_1_1`,
   })
 
   const CHIP_PIN_LENGTH = 6.0
-  // Non-chip artwork already draws the visible lead up to each port.
-  const CUSTOM_SYMBOL_PIN_LENGTH = 0.01
+  // Non-chip artwork already draws the visible lead up to each port unless overridden.
+  const resolvedCustomSymbolPinLength =
+    customSymbolPinLength ?? DEFAULT_CUSTOM_SYMBOL_PIN_LENGTH
   const sourcePortsById = new Map(
     sourcePorts.map((port) => [port.source_port_id, port]),
   )
@@ -242,7 +247,7 @@ export function createPinSubsymbol({
         10_000,
       angle,
     ]
-    pin.length = isChip ? CHIP_PIN_LENGTH : CUSTOM_SYMBOL_PIN_LENGTH
+    pin.length = isChip ? CHIP_PIN_LENGTH : resolvedCustomSymbolPinLength
 
     const nameFont = new TextEffectsFont()
     nameFont.size = { height: 1.27, width: 1.27 }

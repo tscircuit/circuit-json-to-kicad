@@ -55,6 +55,9 @@ export interface ConverterContext {
   /** Scale factor used to convert circuit-json schematic units into KiCad mm */
   kicadSchematicScaleFactor?: number
 
+  /** Default KiCad pin length (mm) for custom and non-chip library symbols */
+  customSymbolPinLength?: number
+
   /** Circuit JSON to KiCad schematic transformation matrix */
   c2kMatSch?: Matrix
 
