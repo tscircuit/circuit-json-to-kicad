@@ -1,10 +1,14 @@
 import { createBoardOwnerMap, getElementId } from "@tscircuit/circuit-json-util"
-import type { CircuitJson } from "circuit-json"
+import type { CircuitJson, SourceNet } from "circuit-json"
 import { getFullConnectivityMapFromCircuitJson } from "circuit-json-to-connectivity-map"
 import type { KicadPcb } from "kicadts"
 import { PcbNet } from "kicadts"
 import { ConverterStage, type PcbNetInfo } from "../../types"
 import { resolveKicadPcbNetName } from "../utils/resolveKicadPcbNetName"
+import {
+  type NetKeyEntry,
+  unifyCrossSubcircuitNetKeys,
+} from "./utils/unifyCrossSubcircuitNetKeys"
 
 /**
  * Adds nets to the PCB from circuit JSON connections
@@ -20,7 +24,8 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
     const pcbNetMap = new Map<string, PcbNetInfo>()
     this.ctx.pcbNetMap = pcbNetMap
 
-    const netNameByKey = new Map<string, string>()
+    const netEntryByKey = new Map<string, NetKeyEntry>()
+    const sourceNetsById = new Map<string, SourceNet>()
     const boardOwnerMap =
       this.ctx.db.pcb_board.list().length > 1
         ? createBoardOwnerMap(this.input)
@@ -28,18 +33,34 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
 
     const sourceNets = this.ctx.db.source_net?.list() ?? []
     for (const sourceNet of sourceNets) {
+      sourceNetsById.set(sourceNet.source_net_id, sourceNet)
       const connectivityKey =
         sourceNet.subcircuit_connectivity_map_key || sourceNet.source_net_id
       if (!connectivityKey) continue
 
+      const boardId = boardOwnerMap?.get(
+        sourceNet.subcircuit_id ?? "",
+      )?.pcb_board_id
       const netName = resolveKicadPcbNetName({
         candidateName: sourceNet.name || sourceNet.source_net_id,
         connectivityKey,
-        boardId: boardOwnerMap?.get(sourceNet.subcircuit_id ?? "")
-          ?.pcb_board_id,
+        boardId,
       })
 
-      netNameByKey.set(connectivityKey, netName)
+      const existingEntry = netEntryByKey.get(connectivityKey)
+      const subcircuitIds = existingEntry?.subcircuitIds ?? new Set<string>()
+      if (sourceNet.subcircuit_id) {
+        subcircuitIds.add(sourceNet.subcircuit_id)
+      }
+
+      netEntryByKey.set(connectivityKey, {
+        connectivityKey,
+        netName,
+        subcircuitId: sourceNet.subcircuit_id,
+        subcircuitIds,
+        boardId,
+        isFromSourceNet: true,
+      })
     }
 
     const sourceTraces = this.ctx.db.source_trace?.list() ?? []
@@ -61,22 +82,46 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
 
       if (!connectivityKey) continue
 
-      if (!netNameByKey.has(connectivityKey)) {
+      const existingEntry = netEntryByKey.get(connectivityKey)
+      if (existingEntry) {
+        if (sourceTrace.subcircuit_id) {
+          existingEntry.subcircuitIds.add(sourceTrace.subcircuit_id)
+        }
+      } else {
+        const boardId = boardOwnerMap?.get(
+          sourceTrace.subcircuit_id ?? "",
+        )?.pcb_board_id
         const netName = resolveKicadPcbNetName({
           candidateName:
             sourceTrace.display_name || sourceTrace.source_trace_id,
           connectivityKey,
-          boardId: boardOwnerMap?.get(sourceTrace.subcircuit_id ?? "")
-            ?.pcb_board_id,
+          boardId,
         })
+        const subcircuitIds = new Set<string>()
+        if (sourceTrace.subcircuit_id) {
+          subcircuitIds.add(sourceTrace.subcircuit_id)
+        }
 
-        netNameByKey.set(connectivityKey, netName)
+        netEntryByKey.set(connectivityKey, {
+          connectivityKey,
+          netName,
+          subcircuitId: sourceTrace.subcircuit_id,
+          subcircuitIds,
+          boardId,
+          isFromSourceNet: false,
+        })
       }
     }
 
-    const sortedEntries = Array.from(netNameByKey.entries()).sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    )
+    const unifiedGroups = unifyCrossSubcircuitNetKeys({
+      circuitJson: this.input,
+      netEntryByKey,
+      sourceGroups: this.ctx.db.source_group?.list() ?? [],
+      sourceNetsById,
+      sourceTraces,
+      sourcePorts: this.ctx.db.source_port?.list() ?? [],
+      sourceComponents: this.ctx.db.source_component?.list() ?? [],
+    })
 
     const nets = [new PcbNet(0, "")]
     const addNet = (key: string, name: string): PcbNetInfo => {
@@ -86,8 +131,14 @@ export class AddNetsStage extends ConverterStage<CircuitJson, KicadPcb> {
       return netInfo
     }
 
-    for (const [connectivityKey, netName] of sortedEntries) {
-      addNet(connectivityKey, netName)
+    for (const group of unifiedGroups) {
+      const netInfo = addNet(
+        group.canonical.connectivityKey,
+        group.canonical.netName,
+      )
+      for (const memberKey of group.memberKeys) {
+        pcbNetMap.set(memberKey, netInfo)
+      }
     }
 
     // Index the existing KiCad nets by Circuit JSON element ID as well.
