@@ -32,26 +32,30 @@ test("repro41: PCB export of a board with 1,024 vias throws Max iterations reach
   )
   await circuit.renderUntilSettled()
   const circuitJson = circuit.getCircuitJson()
-  expect(
-    circuitJson.filter((element) => element.type === "pcb_via"),
-  ).toHaveLength(1024)
+  const pcbVias = circuitJson.filter((element) => element.type === "pcb_via")
+  expect(pcbVias).toHaveLength(1024)
 
   // AddViasStage converts one via per step, and every stage stops after
   // 1,000 steps, so the export throws before the board is written out.
   const converter = new CircuitJsonToKicadPcbConverter(circuitJson)
   expect(() => converter.runUntilFinished()).toThrow("Max iterations reached")
-  expect(converter.currentStage).toBeInstanceOf(AddViasStage)
+  const failedStage = converter.currentStage!
+  expect(failedStage).toBeInstanceOf(AddViasStage)
 
-  // There is no KiCad board to draw, so the KiCad half shows the error.
+  // There is no KiCad board to draw, so the KiCad half shows the error
+  // with the step count and limit read from the stage that threw.
   const exportErrorPng = await sharp(
     Buffer.from(`
-      <svg width="800" height="160">
+      <svg width="800" height="180">
         <rect width="100%" height="100%" fill="black"/>
-        <text x="400" y="80" text-anchor="middle" fill="white" font-family="sans-serif" font-size="24">
-          AddViasStage threw: Error: Max iterations reached
+        <text x="400" y="60" text-anchor="middle" fill="#ff5c5c" font-family="sans-serif" font-size="24">
+          ${failedStage.constructor.name} threw: Error: Max iterations reached
         </text>
-        <text x="400" y="116" text-anchor="middle" fill="white" font-family="sans-serif" font-size="18">
-          No KiCad board was written for the 1,024 vias above
+        <text x="400" y="100" text-anchor="middle" fill="white" font-family="sans-serif" font-size="18">
+          Step ${failedStage.iteration} of a ${failedStage.MAX_ITERATIONS}-step limit, with ${pcbVias.length} vias to convert
+        </text>
+        <text x="400" y="132" text-anchor="middle" fill="white" font-family="sans-serif" font-size="18">
+          No KiCad board was written
         </text>
       </svg>
     `),
