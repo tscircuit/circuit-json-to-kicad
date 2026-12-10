@@ -6,7 +6,7 @@ import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadP
 import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapshot"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test("repro33: standalone schematic rect and text styles are lost on export", async () => {
+test("repro33: standalone schematic rect and text styles are preserved on export", async () => {
   const circuit = new Circuit()
 
   circuit.add(
@@ -40,7 +40,9 @@ test("repro33: standalone schematic rect and text styles are lost on export", as
 
   const output = converter.getOutputString()
   const parsedSchematic = parseKicadSch(output)
-  expect(parsedSchematic.rectangles).toHaveLength(0)
+  expect(
+    parsedSchematic.rectangles.map((rectangle) => rectangle.stroke?.type),
+  ).toEqual(["dash"])
   expect(
     parsedSchematic.texts.map((text) => ({
       value: text.value,
@@ -50,8 +52,8 @@ test("repro33: standalone schematic rect and text styles are lost on export", as
   ).toEqual([
     {
       value: "Left-anchored note",
-      size: { height: 1.27, width: 1.27 },
-      justify: undefined,
+      size: { height: 7.5, width: 7.5 },
+      justify: "left",
     },
   ])
 
