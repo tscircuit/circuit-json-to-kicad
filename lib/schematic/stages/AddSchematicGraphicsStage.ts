@@ -27,7 +27,7 @@ import { ConverterStage } from "../../types"
 import { getSchematicArcPoints } from "../getSchematicArcPoints"
 import { createInlineTraceLabel } from "./utils/createInlineTraceLabel"
 import { getTextJustificationFromAnchor } from "./utils/getTextJustificationFromAnchor"
-import { type ParsedColor, parseColor } from "./utils/parseColor"
+import { parseColor } from "./utils/parseColor"
 
 const DEFAULT_SECTION_TEXT_SIZE_MM = 1.27
 const DEFAULT_SECTION_LINE_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
@@ -250,16 +250,15 @@ export class AddSchematicGraphicsStage extends ConverterStage<
 
         const font = new TextEffectsFont()
         let fontSize = DEFAULT_SECTION_TEXT_SIZE_MM
-        let fontColor: ParsedColor = DEFAULT_SECTION_TEXT_COLOR
+        font.color = DEFAULT_SECTION_TEXT_COLOR
         if (!isInlineTraceText) {
           fontSize = Math.max(
             0.01,
             text.font_size * (this.ctx.kicadSchematicScaleFactor ?? 1),
           )
-          fontColor = parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR
+          font.color = parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR
         }
         font.size = { height: fontSize, width: fontSize }
-        font.color = fontColor
 
         const justify = getTextJustificationFromAnchor(text.anchor)
         const effects = new TextEffects({
