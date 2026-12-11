@@ -249,16 +249,20 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         })
 
         const font = new TextEffectsFont()
-        let fontSize = DEFAULT_SECTION_TEXT_SIZE_MM
-        font.color = DEFAULT_SECTION_TEXT_COLOR
-        if (!isInlineTraceText) {
-          fontSize = Math.max(
+        if (isInlineTraceText) {
+          font.size = {
+            height: DEFAULT_SECTION_TEXT_SIZE_MM,
+            width: DEFAULT_SECTION_TEXT_SIZE_MM,
+          }
+          font.color = DEFAULT_SECTION_TEXT_COLOR
+        } else {
+          const fontSize = Math.max(
             0.01,
             text.font_size * (this.ctx.kicadSchematicScaleFactor ?? 1),
           )
+          font.size = { height: fontSize, width: fontSize }
           font.color = parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR
         }
-        font.size = { height: fontSize, width: fontSize }
 
         const justify = getTextJustificationFromAnchor(text.anchor)
         const effects = new TextEffects({
