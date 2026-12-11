@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { CircuitJsonToKicadPcbConverter } from "lib"
 import { Circuit } from "tscircuit"
 
-test.failing("builtin references and user model path rewriting are independent", async () => {
+test("builtin references and user model path rewriting are independent", async () => {
   const customPath = "${KIPRJMOD}/custom-models/resistor.step"
   const circuit = new Circuit()
   circuit.add(

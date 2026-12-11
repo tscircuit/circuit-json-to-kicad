@@ -15,11 +15,14 @@ import { AddGraphicsStage } from "./stages/AddGraphicsStage"
 
 export interface CircuitJsonToKicadPcbOptions {
   /**
-   * Set to true to embed "${KIPRJMOD}/3dmodels" 3D model references for
-   * builtin footprints. Enable this in the CLI zip export.
-   * Defaults to false.
+   * Include builtin 3D model references. Defaults to true; files are not bundled.
    */
   includeBuiltin3dModels?: boolean
+  /**
+   * Rewrite user model paths and collect their sources for packaging.
+   * Defaults to false; callers must supply the referenced files.
+   */
+  rewriteUserModelPaths?: boolean
   /**
    * Project name used as the .3dshapes folder for user-provided models.
    * e.g. "index" → "3dmodels/index.3dshapes/{filename}"
@@ -73,9 +76,7 @@ export class CircuitJsonToKicadPcbConverter {
     this.pipeline = [
       new InitializePcbStage(circuitJson, this.ctx),
       new AddNetsStage(circuitJson, this.ctx),
-      new AddFootprintsStage(circuitJson, this.ctx, {
-        includeBuiltin3dModels: options?.includeBuiltin3dModels,
-      }),
+      new AddFootprintsStage(circuitJson, this.ctx, options),
       new AddTracesStage(circuitJson, this.ctx),
       new AddViasStage(circuitJson, this.ctx),
       new AddCopperPoursStage(circuitJson, this.ctx),
