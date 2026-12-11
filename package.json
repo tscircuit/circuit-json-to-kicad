@@ -1,7 +1,7 @@
 {
   "name": "circuit-json-to-kicad",
   "main": "dist/index.js",
-  "version": "0.0.283",
+  "version": "0.0.284",
   "repository": {
     "type": "git",
     "url": "https://github.com/tscircuit/circuit-json-to-kicad"
@@ -47,7 +47,8 @@
     "tscircuit": "^0.0.3014",
     "tscircuit-latest": "npm:tscircuit@0.0.2460",
     "tsup": "^8.5.0",
-    "@tscircuit/circuit-json-util": "^0.0.131"
+    "@tscircuit/circuit-json-util": "^0.0.131",
+    "bun-match-svg": "^0.0.17"
   },
   "peerDependencies": {
     "typescript": "^5"
