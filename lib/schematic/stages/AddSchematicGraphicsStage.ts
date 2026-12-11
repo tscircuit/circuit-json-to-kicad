@@ -27,14 +27,11 @@ import { ConverterStage } from "../../types"
 import { getSchematicArcPoints } from "../getSchematicArcPoints"
 import { createInlineTraceLabel } from "./utils/createInlineTraceLabel"
 import { getTextJustificationFromAnchor } from "./utils/getTextJustificationFromAnchor"
-import { hasComponentLevelSymbolPrimitives } from "./utils/hasComponentLevelSymbolPrimitives"
 import { parseColor } from "./utils/parseColor"
 
 const DEFAULT_SECTION_TEXT_SIZE_MM = 1.27
 const DEFAULT_SECTION_LINE_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
 const DEFAULT_SECTION_TEXT_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
-const DEFAULT_SECTION_TEXT_PADDING_X_MM = 0.22
-const DEFAULT_SECTION_TEXT_PADDING_Y_MM = 0.18
 
 const isStandaloneSchematicElement = (
   element:
@@ -72,17 +69,12 @@ export class AddSchematicGraphicsStage extends ConverterStage<
     const schematicTexts = (db.schematic_text?.list() || []).filter(
       isStandaloneSchematicElement,
     )
-    const preserveStandaloneGraphics = db.schematic_component
-      .list()
-      .some((component) =>
-        hasComponentLevelSymbolPrimitives(this.ctx.circuitJson, component),
-      )
-    const schematicRects = preserveStandaloneGraphics
-      ? (db.schematic_rect?.list() || []).filter(isStandaloneSchematicElement)
-      : []
-    const schematicPaths = preserveStandaloneGraphics
-      ? (db.schematic_path?.list() || []).filter(isStandaloneSchematicElement)
-      : []
+    const schematicRects = (db.schematic_rect?.list() || []).filter(
+      isStandaloneSchematicElement,
+    )
+    const schematicPaths = (db.schematic_path?.list() || []).filter(
+      isStandaloneSchematicElement,
+    )
 
     if (
       schematicLines.length === 0 &&
@@ -107,9 +99,7 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         stroke.width =
           (arc.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
         stroke.type = arc.is_dashed ? "dash" : "default"
-        stroke.color = preserveStandaloneGraphics
-          ? (parseColor(arc.color) ?? DEFAULT_SECTION_LINE_COLOR)
-          : DEFAULT_SECTION_LINE_COLOR
+        stroke.color = parseColor(arc.color) ?? DEFAULT_SECTION_LINE_COLOR
 
         const fill = new SymbolArcFill()
         fill.type = "none"
@@ -150,9 +140,7 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         stroke.width =
           (line.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
         stroke.type = line.is_dashed ? "dash" : "default"
-        stroke.color = preserveStandaloneGraphics
-          ? (parseColor(line.color) ?? DEFAULT_SECTION_LINE_COLOR)
-          : DEFAULT_SECTION_LINE_COLOR
+        stroke.color = parseColor(line.color) ?? DEFAULT_SECTION_LINE_COLOR
         polyline.stroke = stroke
         polyline.uuid = new Uuid(crypto.randomUUID())
 
@@ -170,9 +158,8 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         stroke.width =
           (path.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
         stroke.type = path.is_dashed ? "dash" : "default"
-        stroke.color = preserveStandaloneGraphics
-          ? (parseColor(path.stroke_color ?? "") ?? DEFAULT_SECTION_LINE_COLOR)
-          : DEFAULT_SECTION_LINE_COLOR
+        stroke.color =
+          parseColor(path.stroke_color ?? "") ?? DEFAULT_SECTION_LINE_COLOR
 
         polylines.push(
           new Polyline({
@@ -208,9 +195,7 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         stroke.width =
           (rect.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
         stroke.type = rect.is_dashed ? "dash" : "default"
-        stroke.color = preserveStandaloneGraphics
-          ? (parseColor(rect.color) ?? DEFAULT_SECTION_LINE_COLOR)
-          : DEFAULT_SECTION_LINE_COLOR
+        stroke.color = parseColor(rect.color) ?? DEFAULT_SECTION_LINE_COLOR
 
         const fill = new SymbolRectangleFill()
         const fillColor = rect.fill_color
@@ -258,41 +243,28 @@ export class AddSchematicGraphicsStage extends ConverterStage<
           continue
         }
         const isInlineTraceText = "source_trace_id" in text
-        const preserveText = preserveStandaloneGraphics && !isInlineTraceText
-        let sourceY = text.position?.y ?? 0
-        if (
-          !isInlineTraceText &&
-          !preserveText &&
-          text.position?.y !== undefined &&
-          text.position.y < 2
-        ) {
-          sourceY = text.position.y - DEFAULT_SECTION_TEXT_PADDING_Y_MM
-        }
         const position = applyToPoint(this.ctx.c2kMatSch, {
-          x:
-            (text.position?.x ?? 0) +
-            (isInlineTraceText || preserveText
-              ? 0
-              : DEFAULT_SECTION_TEXT_PADDING_X_MM),
-          y: sourceY,
+          x: text.position?.x ?? 0,
+          y: text.position?.y ?? 0,
         })
 
         const font = new TextEffectsFont()
-        const fontSize = preserveText
-          ? Math.max(
-              0.01,
-              text.font_size * (this.ctx.kicadSchematicScaleFactor ?? 1),
-            )
-          : DEFAULT_SECTION_TEXT_SIZE_MM
-        font.size = { height: fontSize, width: fontSize }
-        font.color = preserveText
-          ? (parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR)
-          : DEFAULT_SECTION_TEXT_COLOR
+        if (isInlineTraceText) {
+          font.size = {
+            height: DEFAULT_SECTION_TEXT_SIZE_MM,
+            width: DEFAULT_SECTION_TEXT_SIZE_MM,
+          }
+          font.color = DEFAULT_SECTION_TEXT_COLOR
+        } else {
+          const fontSize = Math.max(
+            0.01,
+            text.font_size * (this.ctx.kicadSchematicScaleFactor ?? 1),
+          )
+          font.size = { height: fontSize, width: fontSize }
+          font.color = parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR
+        }
 
-        const justify =
-          isInlineTraceText || preserveText
-            ? getTextJustificationFromAnchor(text.anchor)
-            : undefined
+        const justify = getTextJustificationFromAnchor(text.anchor)
         const effects = new TextEffects({
           font,
           hiddenText: false,
