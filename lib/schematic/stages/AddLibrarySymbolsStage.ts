@@ -337,7 +337,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       cadComponent,
     )
 
-    return this.createLibrarySymbol({
+    const symbol = this.createLibrarySymbol({
       libId: libraryId,
       symbolData,
       isChip: false, // Custom symbols are not treated as generic chips
@@ -349,6 +349,13 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       referencePrefix: getReferencePrefixForComponent(sourceComp),
       symbolScale: this.ctx.kicadSchematicScaleFactor!,
     })
+    if (schematicSymbol.metadata?.kicad_symbol) {
+      applyKicadSymbolMetadataToSymbol(
+        symbol,
+        schematicSymbol.metadata.kicad_symbol,
+      )
+    }
+    return symbol
   }
 
   /**
@@ -487,6 +494,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       schematicPorts: this.ctx.db.schematic_port.list(),
       sourcePorts: this.ctx.db.source_port.list(),
       c2kMatSch: this.ctx.c2kMatSch!,
+      customSymbolPinLength: this.ctx.customSymbolPinLength,
     })
     symbol.subSymbols.push(pinSymbol)
 

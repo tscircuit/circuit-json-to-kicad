@@ -27,18 +27,41 @@ import { AddSchematicTracesStage } from "./stages/AddSchematicTracesStage"
 import { AddSheetInstancesStage } from "./stages/AddSheetInstancesStage"
 import { InitializeSchematicStage } from "./stages/InitializeSchematicStage"
 
-const DEFAULT_SCHEMATIC_SCALE_FACTOR = 15
+export const DEFAULT_SCHEMATIC_SCALE_FACTOR = 15
 const COMPACT_LARGE_SHEET_MARGIN_MM = 15
 const TITLE_BLOCK_CONTENT_OFFSET_MM = 5
 
-const getSingleSheetSchematicLayout = (db: ReturnType<typeof cju>) => {
+const resolveSchematicScaleFactor = (scaleFactor?: number): number => {
+  if (scaleFactor === undefined) return DEFAULT_SCHEMATIC_SCALE_FACTOR
+  if (!Number.isFinite(scaleFactor) || scaleFactor <= 0) {
+    throw new RangeError(
+      `schematicScaleFactor must be a positive finite number; received ${scaleFactor}.`,
+    )
+  }
+  return scaleFactor
+}
+
+const resolveCustomSymbolPinLength = (
+  pinLength?: number,
+): number | undefined => {
+  if (pinLength === undefined) return undefined
+  if (!Number.isFinite(pinLength) || pinLength < 0) {
+    throw new RangeError(
+      `customSymbolPinLength must be a non-negative finite number; received ${pinLength}.`,
+    )
+  }
+  return pinLength
+}
+
+const getSingleSheetSchematicLayout = (
+  db: ReturnType<typeof cju>,
+  scaleFactor: number,
+) => {
   let measurement = getSchematicBoundsAndCenter(db)
   let contentWidthMm =
-    (measurement.bounds.maxX - measurement.bounds.minX) *
-    DEFAULT_SCHEMATIC_SCALE_FACTOR
+    (measurement.bounds.maxX - measurement.bounds.minX) * scaleFactor
   let contentHeightMm =
-    (measurement.bounds.maxY - measurement.bounds.minY) *
-    DEFAULT_SCHEMATIC_SCALE_FACTOR
+    (measurement.bounds.maxY - measurement.bounds.minY) * scaleFactor
   let paperSize = selectSchematicPaperSize(contentWidthMm, contentHeightMm)
 
   if (
@@ -57,11 +80,9 @@ const getSingleSheetSchematicLayout = (db: ReturnType<typeof cju>) => {
     useComponentLevelSourceGeometry: true,
   })
   contentWidthMm =
-    (measurement.bounds.maxX - measurement.bounds.minX) *
-    DEFAULT_SCHEMATIC_SCALE_FACTOR
+    (measurement.bounds.maxX - measurement.bounds.minX) * scaleFactor
   contentHeightMm =
-    (measurement.bounds.maxY - measurement.bounds.minY) *
-    DEFAULT_SCHEMATIC_SCALE_FACTOR
+    (measurement.bounds.maxY - measurement.bounds.minY) * scaleFactor
   paperSize = selectSchematicPaperSize(
     contentWidthMm,
     contentHeightMm,
@@ -83,6 +104,10 @@ export interface CircuitJsonToKicadSchConverterOptions {
   paperSize?: PaperDimensions
   schematicSheets?: KicadSchematicSheetOptions[]
   titleBlock?: KicadSchematicTitleBlockMetadata
+  /** Scale factor converting Circuit JSON schematic units into KiCad millimeters. Defaults to 15. */
+  schematicScaleFactor?: number
+  /** Default KiCad pin length (in millimeters) for custom and non-chip library symbols. Defaults to 0.01. */
+  customSymbolPinLength?: number
 }
 
 export interface KicadSchematicSheetOptions {
@@ -177,12 +202,17 @@ export class CircuitJsonToKicadSchConverter {
     this.options = options
     this.schematicSheetPlan = buildSchematicSheetPlan(circuitJson)
 
-    const kicadSchematicScaleFactor = DEFAULT_SCHEMATIC_SCALE_FACTOR
+    const kicadSchematicScaleFactor = resolveSchematicScaleFactor(
+      options.schematicScaleFactor,
+    )
+    const customSymbolPinLength = resolveCustomSymbolPinLength(
+      options.customSymbolPinLength,
+    )
 
     const db = cju(circuitJson)
 
     const { center, paperSize: fittedPaperSize } =
-      getSingleSheetSchematicLayout(db)
+      getSingleSheetSchematicLayout(db, kicadSchematicScaleFactor)
     const paperSize = options.paperSize ?? fittedPaperSize
     const sheetOptions = getSchematicSheetOptions({
       options,
@@ -205,6 +235,7 @@ export class CircuitJsonToKicadSchConverter {
         titleBlock: createKicadSchematicTitleBlock(options.titleBlock),
       }),
       kicadSchematicScaleFactor,
+      customSymbolPinLength,
       schematicPaperSize: paperSize,
       c2kMatSch: createSchematicTransform({
         center,
@@ -371,7 +402,12 @@ export class CircuitJsonToKicadSchConverter {
       extraPaperExtentMm,
     } = options
 
-    const kicadSchematicScaleFactor = DEFAULT_SCHEMATIC_SCALE_FACTOR
+    const kicadSchematicScaleFactor = resolveSchematicScaleFactor(
+      this.options.schematicScaleFactor,
+    )
+    const customSymbolPinLength = resolveCustomSymbolPinLength(
+      this.options.customSymbolPinLength,
+    )
     const db = cju(circuitJson)
     const { center, bounds } = getSchematicBoundsAndCenter(db)
 
@@ -406,6 +442,7 @@ export class CircuitJsonToKicadSchConverter {
         titleBlock: createKicadSchematicTitleBlock(this.options.titleBlock),
       }),
       kicadSchematicScaleFactor,
+      customSymbolPinLength,
       schematicPaperSize: paperSize,
       c2kMatSch: createSchematicTransform({
         center,

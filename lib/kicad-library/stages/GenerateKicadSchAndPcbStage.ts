@@ -19,6 +19,10 @@ export class GenerateKicadSchAndPcbStage extends ConverterStage<
     // Generate schematic to extract symbols
     const schConverter = new CircuitJsonToKicadSchConverter(
       this.ctx.circuitJson,
+      {
+        schematicScaleFactor: this.ctx.kicadSchematicScaleFactor,
+        customSymbolPinLength: this.ctx.customSymbolPinLength,
+      },
     )
     schConverter.runUntilFinished()
     this.ctx.kicadSchString = schConverter.getOutputString()
