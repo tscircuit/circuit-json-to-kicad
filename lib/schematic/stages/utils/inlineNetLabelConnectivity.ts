@@ -191,6 +191,13 @@ export function completeInlineNetLabels(
       return []
     return [transform(port.center)]
   })
+  // Power-symbol pins have no schematic_port. Their supplied attachment is
+  // still an electrical contact, even before the net-label stage emits them.
+  pinPositions.push(
+    ...db.schematic_net_label
+      .list()
+      .map((label) => transform(label.anchor_position ?? label.center)),
+  )
   const wires = kicadSch.wires
   const removedWires = new Set<(typeof wires)[number]>()
   for (const label of labels) {
