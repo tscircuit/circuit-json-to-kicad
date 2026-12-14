@@ -1,52 +1,64 @@
 import type { CircuitJsonUtilObjects } from "@tscircuit/circuit-json-util"
-import type { Point, SchematicText } from "circuit-json"
-import { Label, TextEffectsJustify, Xy } from "kicadts"
-import { applyToPoint } from "transformation-matrix"
+import type {
+  Point,
+  SchematicText,
+  SchematicTrace,
+  SourceNet,
+} from "circuit-json"
+import { Label, TextEffectsJustify } from "kicadts"
 import type { ConverterContext } from "../../../types"
 import { createTextEffects } from "../symbols-stage-converters/createTextEffects"
+import { getSchematicWireIslands } from "./getSchematicWireIslands"
 import {
-  toSchematicInternalUnits,
-  transformSchematicConnectionPoint,
-} from "./schematicCoordinates"
+  isPointOnSchematicSegment,
+  projectPointOntoSegment,
+  type SchematicWireSegment,
+} from "./schematicWireGeometry"
+import { transformSchematicConnectionPoint } from "./schematicCoordinates"
+import { trimInlineLabelWireTails } from "./trimInlineLabelWireTails"
 
 const EPSILON = 1e-7
 
-function project(point: Point, from: Point, to: Point): Point {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const lengthSquared = dx * dx + dy * dy
-  const t =
-    lengthSquared === 0
-      ? 0
-      : Math.max(
-          0,
-          Math.min(
-            1,
-            ((point.x - from.x) * dx + (point.y - from.y) * dy) / lengthSquared,
-          ),
-        )
-  return { x: from.x + t * dx, y: from.y + t * dy }
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+
+type ConnectivityKey = NonNullable<
+  SchematicTrace["subcircuit_connectivity_map_key"]
+>
+type NetName = SourceNet["name"]
+
+function addNetName(
+  {
+    key,
+    name,
+  }: { key: ConnectivityKey | undefined; name: NetName | undefined },
+  names: Map<ConnectivityKey, Set<NetName>>,
+): void {
+  if (!key || !name) return
+  const netNames = names.get(key) ?? new Set<NetName>()
+  netNames.add(name)
+  names.set(key, netNames)
 }
 
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-const onSegment = (point: Point, from: Point, to: Point) =>
-  distance(point, project(point, from, to)) < EPSILON
-
 /** Never guess a name when source nets alias different names onto one key. */
-function getNetNamesByConnectivityKey(db: CircuitJsonUtilObjects) {
-  const names = new Map<string, Set<string>>()
-  const add = (key: string | undefined, name: string | undefined) => {
-    if (!key || !name) return
-    const values = names.get(key) ?? new Set<string>()
-    values.add(name)
-    names.set(key, values)
-  }
+function getNetNamesByConnectivityKey(
+  db: CircuitJsonUtilObjects,
+): Map<ConnectivityKey, Set<NetName>> {
+  const names = new Map<ConnectivityKey, Set<NetName>>()
   for (const net of db.source_net.list()) {
-    add(net.subcircuit_connectivity_map_key, net.name)
+    addNetName(
+      { key: net.subcircuit_connectivity_map_key, name: net.name },
+      names,
+    )
   }
   for (const trace of db.source_trace.list()) {
     for (const id of trace.connected_source_net_ids) {
-      add(trace.subcircuit_connectivity_map_key, db.source_net.get(id)?.name)
+      addNetName(
+        {
+          key: trace.subcircuit_connectivity_map_key,
+          name: db.source_net.get(id)?.name,
+        },
+        names,
+      )
     }
   }
   return names
@@ -82,7 +94,10 @@ export function findInlineLabelAttachment(
     )
       continue
     for (const edge of trace.edges) {
-      const candidate = project(text.position, edge.from, edge.to)
+      const candidate = projectPointOntoSegment({
+        point: text.position,
+        ...edge,
+      })
       const d = distance(text.position, candidate)
       if (d < closest) {
         closest = d
@@ -97,20 +112,14 @@ export function findInlineLabelAttachment(
 
 /** Name coalesced wire islands, and remove wire tails beyond inline labels. */
 export function completeInlineNetLabels(
+  { fontSize }: { fontSize: number },
   ctx: ConverterContext,
-  fontSize: number,
-) {
+): void {
   const { db, kicadSch, c2kMatSch, schematicConnectionGrid } = ctx
   if (!kicadSch || !c2kMatSch) return
-  const transform = (point: Point) =>
-    transformSchematicConnectionPoint({
-      transform: c2kMatSch,
-      point,
-      grid: schematicConnectionGrid,
-    })
   const names = getNetNamesByConnectivityKey(db)
   const labels = kicadSch.labels
-  const inlineKeys = new Set<string>()
+  const inlineKeys = new Set<ConnectivityKey>()
   for (const text of db.schematic_text.list()) {
     const source =
       text.source_trace_id && db.source_trace.get(text.source_trace_id)
@@ -124,143 +133,82 @@ export function completeInlineNetLabels(
       inlineKeys.add(key)
   }
 
-  // Coalesced traces may have synthetic source_trace_id values. Their source
-  // connectivity key still identifies the named net shared with a remote stub.
+  const segmentsByConnectivityKey = new Map<
+    ConnectivityKey,
+    SchematicWireSegment[]
+  >()
   for (const trace of db.schematic_trace.list()) {
     const key = trace.subcircuit_connectivity_map_key
     if (!key || !inlineKeys.has(key)) continue
-    const name = names.get(key)!.values().next().value!
-    const edges = trace.edges.map(({ from, to }) => ({
-      from: transform(from),
-      to: transform(to),
-    }))
-    if (
-      !edges.length ||
-      [...labels, ...kicadSch.globalLabels].some(
-        (label) =>
-          label.value === name &&
-          label.at &&
-          edges.some((edge) => onSegment(label.at!, edge.from, edge.to)),
-      )
+    const segments = segmentsByConnectivityKey.get(key) ?? []
+    segments.push(
+      ...trace.edges.map(({ from, to }) => ({
+        from: transformSchematicConnectionPoint({
+          transform: c2kMatSch,
+          point: from,
+          grid: schematicConnectionGrid,
+        }),
+        to: transformSchematicConnectionPoint({
+          transform: c2kMatSch,
+          point: to,
+          grid: schematicConnectionGrid,
+        }),
+      })),
     )
-      continue
-    const { from, to } = edges[0]!
-    // Leave one native grid interval for the pin number at the chosen endpoint.
-    const gridInterval = 1.27
-    const inset =
-      schematicConnectionGrid &&
-      distance(from, to) >= 2 * gridInterval &&
-      (from.x === to.x || from.y === to.y)
-        ? gridInterval
-        : 0
-    const attachment = {
-      x: from.x + Math.sign(to.x - from.x) * inset,
-      y: from.y + Math.sign(to.y - from.y) * inset,
-    }
-    const effects = createTextEffects(fontSize, false)
-    effects.justify = new TextEffectsJustify({
-      horizontal: (from.x === to.x ? to.y < from.y : to.x > from.x)
-        ? "left"
-        : "right",
-      vertical: "bottom",
-    })
-    labels.push(
-      new Label({
-        value: name,
-        at: [attachment.x, attachment.y, from.x === to.x ? 90 : 0],
-        effects,
-        uuid: crypto.randomUUID(),
-      }),
-    )
+    segmentsByConnectivityKey.set(key, segments)
   }
-
-  kicadSch.labels = labels
-
-  // Core draws a stub under the whole word. In KiCad the label's supplied
-  // attachment is the electrical endpoint, so the unused tail must end there.
-  // Keep the label's text position and justification intact.
-  if (labels.length === 0) return
-  const pinPositions = db.schematic_port.list().flatMap((port) => {
-    const position = applyToPoint(c2kMatSch, port.center)
-    // Hidden or other-sheet representations do not have a contact on this grid.
-    if (
-      schematicConnectionGrid &&
-      (!schematicConnectionGrid.x.has(toSchematicInternalUnits(position.x)) ||
-        !schematicConnectionGrid.y.has(toSchematicInternalUnits(position.y)))
-    )
-      return []
-    return [transform(port.center)]
-  })
-  // Power-symbol pins have no schematic_port. Their supplied attachment is
-  // still an electrical contact, even before the net-label stage emits them.
-  pinPositions.push(
-    ...db.schematic_net_label
-      .list()
-      .map((label) => transform(label.anchor_position ?? label.center)),
+  const junctions = kicadSch.junctions.flatMap((junction) =>
+    junction.at ? [junction.at] : [],
   )
-  const wires = kicadSch.wires
-  const removedWires = new Set<(typeof wires)[number]>()
-  for (const label of labels) {
-    if (!label.at) continue
-    for (const wire of wires) {
-      const allPoints = wire.points?.points
+  // A trace record may cover only one branch of an already-labeled wire island.
+  // Only disconnected islands need an additional electrical label.
+  for (const [key, segments] of segmentsByConnectivityKey) {
+    const name = names.get(key)!.values().next().value!
+    for (const edges of getSchematicWireIslands({ segments, junctions })) {
       if (
-        !allPoints ||
-        allPoints.length !== 2 ||
-        !allPoints.every((point) => point instanceof Xy)
-      )
-        continue
-      const points = allPoints as [Xy, Xy]
-      const [from, to] = points
-      if (!onSegment(label.at, from, to)) continue
-      const dangling = points.filter(
-        (endpoint) =>
-          distance(endpoint, label.at!) > EPSILON &&
-          !pinPositions.some((pin) => distance(pin, endpoint) < EPSILON) &&
-          ![...labels, ...kicadSch.globalLabels].some(
-            (other) => other.at && distance(other.at, endpoint) < EPSILON,
-          ) &&
-          !wires.some(
-            (other) =>
-              other !== wire &&
-              other.points?.points.length === 2 &&
-              other.points.points[0] instanceof Xy &&
-              other.points.points[1] instanceof Xy &&
-              onSegment(
-                endpoint,
-                other.points.points[0]!,
-                other.points.points[1]!,
-              ),
-          ),
-      )
-      if (dangling.length !== 1) continue
-      const endpoint = dangling[0]!
-      // A free end can still have a connected branch, pin or another label
-      // between it and this attachment. Never discard that geometry.
-      const onTail = (point: Point) =>
-        distance(point, label.at!) > EPSILON &&
-        onSegment(point, endpoint, label.at!)
-      if (
-        pinPositions.some(onTail) ||
-        kicadSch.junctions.some(
-          (junction) => junction.at && onTail(junction.at),
-        ) ||
+        !edges.length ||
         [...labels, ...kicadSch.globalLabels].some(
-          (other) => other.at && onTail(other.at),
-        ) ||
-        wires.some(
-          (other) =>
-            other !== wire &&
-            other.points?.points.some(
-              (point) => point instanceof Xy && onTail(point),
+          (label) =>
+            label.value === name &&
+            label.at &&
+            edges.some((edge) =>
+              isPointOnSchematicSegment({ point: label.at!, ...edge }),
             ),
         )
       )
         continue
-      const index = points.indexOf(endpoint)
-      points[index] = new Xy(label.at.x, label.at.y)
-      if (distance(points[0], points[1]) < EPSILON) removedWires.add(wire)
+      const { from, to } = edges[0]!
+      // Leave one native grid interval for the pin number at the chosen endpoint.
+      const gridInterval = 1.27
+      const inset =
+        schematicConnectionGrid &&
+        distance(from, to) >= 2 * gridInterval &&
+        (from.x === to.x || from.y === to.y)
+          ? gridInterval
+          : 0
+      const attachment = {
+        x: from.x + Math.sign(to.x - from.x) * inset,
+        y: from.y + Math.sign(to.y - from.y) * inset,
+      }
+      const isVertical = from.x === to.x
+      const justifyLeft = isVertical ? to.y < from.y : to.x > from.x
+      const effects = createTextEffects(fontSize, false)
+      effects.justify = new TextEffectsJustify({
+        horizontal: justifyLeft ? "left" : "right",
+        vertical: "bottom",
+      })
+      labels.push(
+        new Label({
+          value: name,
+          at: [attachment.x, attachment.y, isVertical ? 90 : 0],
+          effects,
+          uuid: crypto.randomUUID(),
+        }),
+      )
     }
   }
-  kicadSch.wires = wires.filter((wire) => !removedWires.has(wire))
+
+  kicadSch.labels = labels
+
+  trimInlineLabelWireTails(ctx)
 }

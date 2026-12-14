@@ -286,7 +286,10 @@ export class AddSchematicGraphicsStage extends ConverterStage<
       kicadSch.labels = labels
     }
 
-    completeInlineNetLabels(this.ctx, DEFAULT_SECTION_TEXT_SIZE_MM)
+    completeInlineNetLabels(
+      { fontSize: DEFAULT_SECTION_TEXT_SIZE_MM },
+      this.ctx,
+    )
 
     this.finished = true
   }

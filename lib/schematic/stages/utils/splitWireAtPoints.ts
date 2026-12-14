@@ -2,6 +2,15 @@ import type { Point } from "circuit-json"
 import { Pts, Wire, Xy } from "kicadts"
 import { toSchematicInternalUnits } from "./schematicCoordinates"
 
+type SchematicConnectionKey = `${number},${number}`
+
+function toInternalUnits(point: Point): Point {
+  return {
+    x: toSchematicInternalUnits(point.x),
+    y: toSchematicInternalUnits(point.y),
+  }
+}
+
 /** Symbol pins must meet wire endpoints, including after grid placement. */
 export function splitWireAtPoints(wire: Wire, anchors: Point[]): Wire[] {
   const points = wire.points?.points
@@ -9,17 +18,13 @@ export function splitWireAtPoints(wire: Wire, anchors: Point[]): Wire[] {
   const [from, to] = points
   if (!(from instanceof Xy) || !(to instanceof Xy)) return [wire]
 
-  const units = (point: Point) => ({
-    x: toSchematicInternalUnits(point.x),
-    y: toSchematicInternalUnits(point.y),
-  })
-  const start = units(from)
-  const end = units(to)
+  const start = toInternalUnits(from)
+  const end = toInternalUnits(to)
   const dx = end.x - start.x
   const dy = end.y - start.y
-  const cuts = new Map<string, Point>()
+  const cuts = new Map<SchematicConnectionKey, Point>()
   for (const anchor of anchors) {
-    const point = units(anchor)
+    const point = toInternalUnits(anchor)
     if (
       (point.x === start.x && point.y === start.y) ||
       (point.x === end.x && point.y === end.y) ||
