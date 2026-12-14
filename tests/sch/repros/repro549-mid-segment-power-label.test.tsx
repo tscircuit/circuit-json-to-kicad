@@ -57,7 +57,7 @@ test("repro549 snapshot: ground symbol attached inside a wire", async () => {
   ).toMatchPngSnapshot(import.meta.path)
 }, 30_000)
 
-test.failing("repro549: a mid-wire power pin joins the source net", () => {
+test("repro549: a mid-wire power pin joins the source net", () => {
   expect(
     nets.filter(
       (net) => net.pins.includes("C1.2") || net.pins.includes("R4.2"),

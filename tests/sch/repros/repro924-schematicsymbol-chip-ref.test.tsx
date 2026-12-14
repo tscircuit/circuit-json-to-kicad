@@ -66,7 +66,6 @@ test("repro924: schematicsymbol chipRef connections survive KiCad export", async
     "lib_symbol_issues",
     "lib_symbol_issues",
     "power_pin_not_driven",
-    "unconnected_wire_endpoint",
   ])
 
   const snapshot = await takeKicadSnapshot({

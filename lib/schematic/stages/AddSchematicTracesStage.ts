@@ -2,6 +2,7 @@ import type { CircuitJson } from "circuit-json"
 import type { KicadSch } from "kicadts"
 import { Wire, Pts, Xy, Stroke, Junction, Uuid } from "kicadts"
 import { transformSchematicConnectionPoint } from "./utils/schematicCoordinates"
+import { splitWireAtPoints } from "./utils/splitWireAtPoints"
 import { ConverterStage, type ConverterContext } from "../../types"
 
 const DEFAULT_LINE_WIDTH_MM = 0.254
@@ -47,7 +48,16 @@ export class AddSchematicTracesStage extends ConverterStage<
     }
 
     // Add wires and junctions to the schematic
-    kicadSch.wires = wires
+    const labelAnchors = db.schematic_net_label.list().map((label) =>
+      transformSchematicConnectionPoint({
+        transform: this.ctx.c2kMatSch!,
+        point: label.anchor_position ?? label.center,
+        grid: this.ctx.schematicConnectionGrid,
+      }),
+    )
+    kicadSch.wires = wires.flatMap((wire) =>
+      splitWireAtPoints(wire, labelAnchors),
+    )
     kicadSch.junctions = junctions
 
     this.finished = true
