@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { CircuitJsonToKicadPcbConverter } from "lib"
 import { Circuit } from "tscircuit"
 
-test.failing("builtin references and user model path rewriting are independent", async () => {
+test("builtin references and user model path rewriting are independent", async () => {
   const customPath = "${KIPRJMOD}/custom-models/resistor.step"
   const circuit = new Circuit()
   circuit.add(
@@ -25,10 +25,10 @@ test.failing("builtin references and user model path rewriting are independent",
     "https://modelcdn.tscircuit.com/jscad_models/res0603.step"
 
   for (const includeBuiltin3dModels of [undefined, false, true]) {
-    for (const rewriteUserModelPaths of [undefined, false, true]) {
+    for (const rewriteUser3dModelPaths of [undefined, false, true]) {
       const options = {
         includeBuiltin3dModels,
-        rewriteUserModelPaths,
+        rewriteUser3dModelPaths,
         projectName: "example",
       }
       const converter = new CircuitJsonToKicadPcbConverter(circuitJson, options)
@@ -39,13 +39,13 @@ test.failing("builtin references and user model path rewriting are independent",
         includeBuiltin3dModels === false ? [] : [builtinPath],
       )
       expect(footprints[1]!.models.map((model) => model.path)).toEqual([
-        rewriteUserModelPaths === true
+        rewriteUser3dModelPaths === true
           ? "${KIPRJMOD}/3dmodels/example.3dshapes/resistor.step"
           : customPath,
       ])
       expect(converter.getModel3dSourcePaths()).toEqual([
         ...(includeBuiltin3dModels === false ? [] : [builtinSource]),
-        ...(rewriteUserModelPaths === true ? [customPath] : []),
+        ...(rewriteUser3dModelPaths === true ? [customPath] : []),
       ])
     }
   }

@@ -48,7 +48,7 @@ test("pcb output contains expected model block for cadModel positionOffset", asy
 
   const packagingOptions = {
     includeBuiltin3dModels: true,
-    rewriteUserModelPaths: true,
+    rewriteUser3dModelPaths: true,
     projectName: "index",
   }
   const pcbConverter = new CircuitJsonToKicadPcbConverter(
