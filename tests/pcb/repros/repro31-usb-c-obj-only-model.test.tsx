@@ -42,7 +42,7 @@ test("pcb repro31 derives and embeds an EasyEDA STEP sibling for OBJ-only USB-C"
   // Enable references and rewrite user paths for model packaging.
   const packagingOptions = {
     includeBuiltin3dModels: true,
-    rewriteUserModelPaths: true,
+    rewriteUser3dModelPaths: true,
     projectName: "usb-c-obj-only",
   }
   const converter = new CircuitJsonToKicadPcbConverter(

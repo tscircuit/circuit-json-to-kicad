@@ -36,7 +36,7 @@ test("resolved model file paths match generated KiCad PCB model paths", async ()
 
   const packagingOptions = {
     includeBuiltin3dModels: true,
-    rewriteUserModelPaths: true,
+    rewriteUser3dModelPaths: true,
     projectName: "my_project",
   }
   const pcbConverter = new CircuitJsonToKicadPcbConverter(

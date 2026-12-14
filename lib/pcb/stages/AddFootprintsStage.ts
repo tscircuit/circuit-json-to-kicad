@@ -52,7 +52,7 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
   private componentsProcessed = 0
   private pcbComponents: any[] = []
   private readonly includeBuiltin3dModels: boolean
-  private readonly rewriteUserModelPaths: boolean
+  private readonly rewriteUser3dModelPaths: boolean
   private sourcePortNetKeys: Record<string, string[]> = Object.create(null)
 
   private getNetInfoForPcbPort(pcbPortId?: string): PcbNetInfo | undefined {
@@ -109,7 +109,7 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
     ctx: ConverterContext,
     options?: {
       includeBuiltin3dModels?: boolean
-      rewriteUserModelPaths?: boolean
+      rewriteUser3dModelPaths?: boolean
     },
   ) {
     super(input, ctx)
@@ -134,7 +134,7 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
           !manuallyPlacedViaIds.has(component.source_component_id ?? ""),
       )
     this.includeBuiltin3dModels = options?.includeBuiltin3dModels ?? true
-    this.rewriteUserModelPaths = options?.rewriteUserModelPaths ?? false
+    this.rewriteUser3dModelPaths = options?.rewriteUser3dModelPaths ?? false
 
     // Imported ports may have trace membership without connectivity keys.
     for (const trace of ctx.db.source_trace.list()) {
@@ -488,7 +488,7 @@ export class AddFootprintsStage extends ConverterStage<CircuitJson, KicadPcb> {
       )
       const KICAD_3D_BASE = "${KIPRJMOD}/3dmodels"
       if (models.length > 0) {
-        if (this.rewriteUserModelPaths) {
+        if (this.rewriteUser3dModelPaths) {
           // Rewrite user model paths to ${KIPRJMOD}/... and track source URLs
           footprint.models = models.map((model) => {
             if (!model.path) return model

@@ -19,10 +19,10 @@ export interface CircuitJsonToKicadPcbOptions {
    */
   includeBuiltin3dModels?: boolean
   /**
-   * Rewrite user model paths and collect their sources for packaging.
+   * Rewrite user 3D model paths and collect their sources for packaging.
    * Defaults to false; callers must supply the referenced files.
    */
-  rewriteUserModelPaths?: boolean
+  rewriteUser3dModelPaths?: boolean
   /**
    * Project name used as the .3dshapes folder for user-provided models.
    * e.g. "index" → "3dmodels/index.3dshapes/{filename}"
