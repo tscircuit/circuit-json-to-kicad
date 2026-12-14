@@ -35,10 +35,15 @@ test("pcb converter embeds KIPRJMOD 3D model paths for builtin and user footprin
   await circuit.renderUntilSettled()
   const circuitJson = circuit.getCircuitJson()
 
-  const converter = new CircuitJsonToKicadPcbConverter(circuitJson, {
+  const packagingOptions = {
     includeBuiltin3dModels: true,
+    rewriteUserModelPaths: true,
     projectName: "my_project",
-  })
+  }
+  const converter = new CircuitJsonToKicadPcbConverter(
+    circuitJson,
+    packagingOptions,
+  )
   converter.runUntilFinished()
 
   const pcbContent = converter.getOutputString()
