@@ -2,9 +2,11 @@ import { expect, test } from "bun:test"
 import { Circuit } from "tscircuit"
 import { Xy } from "kicadts"
 import { CircuitJsonToKicadSchConverter } from "lib"
+import { readSchematicErc } from "../../fixtures/read-schematic-erc"
+import { transformSchematicConnectionPoint } from "lib/schematic/stages/utils/schematicCoordinates"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test("KiCad draws TEMP_SENSE alongside its wire instead of above the wire end", async () => {
+test("KiCad preserves TEMP_SENSE text placement and ends the wire at its label", async () => {
   const circuit = new Circuit()
   // C_LOAD and its vertical TEMP_SENSE stub from the temperature-sensor sheet
   // in repro21-generated-system-automotive-mirror.circuit.json. Generate it
@@ -76,8 +78,25 @@ test("KiCad draws TEMP_SENSE alongside its wire instead of above the wire end", 
     ...points.map((point) => Math.abs(point.x - from.x)),
   )
 
-  expect(labelTop).toBeGreaterThanOrEqual(Math.min(from.y, to.y))
-  expect(labelBottom).toBeLessThanOrEqual(Math.max(from.y, to.y))
+  // The lettering keeps the producer's allocated space. The electrical stub
+  // ends at the label anchor rather than leaving a dangling tail under the word.
+  const allocated = [edge.from, edge.to].map((point) =>
+    transformSchematicConnectionPoint({
+      transform: converter.ctx.c2kMatSch!,
+      point,
+      grid: converter.ctx.schematicConnectionGrid,
+    }),
+  )
+  expect(labelTop).toBeGreaterThanOrEqual(
+    Math.min(...allocated.map((point) => point.y)),
+  )
+  expect(labelBottom).toBeLessThanOrEqual(
+    Math.max(...allocated.map((point) => point.y)),
+  )
+  expect([from.y, to.y]).toContain(label.at!.y)
+  expect(await readSchematicErc(converter.getOutputString())).not.toContain(
+    "unconnected_wire_endpoint",
+  )
   expect(Math.max(...points.map((point) => point.x))).toBeLessThan(from.x)
   expect(distanceFromWire).toBeLessThan(2)
 }, 30_000)

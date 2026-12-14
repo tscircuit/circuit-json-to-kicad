@@ -46,7 +46,7 @@ test("repro549 snapshot: legacy text offsets do not disconnect inline net labels
   ).toMatchPngSnapshot(import.meta.path)
 }, 30_000)
 
-test.failing("repro549: legacy text offsets do not disconnect inline net labels", async () => {
+test("repro549: legacy text offsets do not disconnect inline net labels", async () => {
   expect(
     nets.filter((net) =>
       net.pins.some((pin) => ["R1.2", "R2.1", "R3.1"].includes(pin)),

@@ -63,7 +63,7 @@ test("repro549 snapshot: an unlabeled coalesced wire joins the named stub in KiC
   // Native membership detects splits even when ERC only warns about an isolated label.
 }, 30_000)
 
-test.failing("repro549: an unlabeled coalesced wire joins the named stub in KiCad", async () => {
+test("repro549: an unlabeled coalesced wire joins the named stub in KiCad", async () => {
   expect(
     nets.filter((net) =>
       net.pins.some((pin) => ["R1.2", "R2.1", "R3.1"].includes(pin)),
