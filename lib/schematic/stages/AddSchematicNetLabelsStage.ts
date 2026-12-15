@@ -1,4 +1,4 @@
-import type { CircuitJson } from "circuit-json"
+import type { CircuitJson, SchematicNetLabel } from "circuit-json"
 import type { KicadSch } from "kicadts"
 import {
   SchematicSymbol,
@@ -17,6 +17,11 @@ import { transformSchematicConnectionPoint } from "./utils/schematicCoordinates"
 import { ConverterStage } from "../../types"
 import { symbols } from "schematic-symbols"
 import { calculatePinPosition } from "./utils/calculatePinPosition"
+import { resolveNetLabelFontSizeMm } from "./utils/resolveNetLabelFontSizeMm"
+
+type SchematicNetLabelWithFontSize = SchematicNetLabel & {
+  font_size?: number
+}
 
 /**
  * Adds schematic net labels to the schematic
@@ -54,11 +59,11 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
 
       if (symbolName) {
         // Create a power/ground symbol using the schematic-symbols symbol
-        const symbol = this.createSymbolFromNetLabel(
+        const symbol = this.createSymbolFromNetLabel({
           netLabel,
           labelText,
           symbolName,
-        )
+        })
         if (symbol) {
           symbols.push(symbol)
         }
@@ -93,11 +98,12 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
    * These are treated like power/ground symbols (e.g., vcc_up, ground_down)
    * Uses anchor_position as the primary coordinate source
    */
-  private createSymbolFromNetLabel(
-    netLabel: any,
-    labelText: string,
-    symbolName: string,
-  ): SchematicSymbol | null {
+  private createSymbolFromNetLabel(params: {
+    netLabel: SchematicNetLabelWithFontSize
+    labelText: string
+    symbolName: string
+  }): SchematicSymbol | null {
+    const { netLabel, labelText, symbolName } = params
     if (!this.ctx.c2kMatSch) return null
 
     const anchorPoint = {
@@ -159,12 +165,17 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
       effects: this.createTextEffects(1.27, true),
     })
 
+    const valueFontSizeMm = resolveNetLabelFontSizeMm({
+      fontSize: netLabel.font_size,
+      kicadSchematicScaleFactor: this.ctx.kicadSchematicScaleFactor,
+    })
+
     const valueProperty = new SymbolProperty({
       key: "Value",
       value: labelText,
       id: 1,
       at: [x, y + referenceOffset, 0],
-      effects: this.createTextEffects(1.27, false),
+      effects: this.createTextEffects(valueFontSizeMm, false),
     })
 
     const footprintProperty = new SymbolProperty({
@@ -226,7 +237,7 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
    * Uses anchor_position as the primary coordinate source for the arrow anchor point
    */
   private createGlobalLabel(
-    netLabel: any,
+    netLabel: SchematicNetLabelWithFontSize,
     labelText: string,
   ): GlobalLabel | null {
     if (!this.ctx.c2kMatSch || !this.ctx.kicadSch) return null
@@ -280,7 +291,11 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
     const orientation = orientationMap[anchorSide] || orientationMap["left"]!
 
     // Create text effects with justify
-    const effects = this.createTextEffects(1.27, false)
+    const fontSizeMm = resolveNetLabelFontSizeMm({
+      fontSize: netLabel.font_size,
+      kicadSchematicScaleFactor: this.ctx.kicadSchematicScaleFactor,
+    })
+    const effects = this.createTextEffects(fontSizeMm, false)
     if (Object.keys(orientation.justify).length > 0) {
       effects.justify = new TextEffectsJustify(orientation.justify)
     }
