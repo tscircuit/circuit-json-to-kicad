@@ -1,7 +1,14 @@
-import { FootprintPad, PadDrill, PadNet } from "kicadts"
 import type { PcbPlatedHole } from "circuit-json"
-import { applyToPoint, rotate, identity } from "transformation-matrix"
+import {
+  FootprintPad,
+  PadDrill,
+  PadNet,
+  PadOptions,
+  type PadPrimitives,
+} from "kicadts"
+import { applyToPoint, identity, rotate } from "transformation-matrix"
 import type { PcbNetInfo } from "../../../types"
+import { createFilledPolygonPrimitives } from "./custom-pad-geometry"
 import { generateDeterministicUuid } from "./generateDeterministicUuid"
 
 export function createThruHolePadFromCircuitJson({
@@ -26,7 +33,6 @@ export function createThruHolePadFromCircuitJson({
   const relativeX = platedHole.x - componentCenter.x
   const relativeY = -(platedHole.y - componentCenter.y)
 
-  // Apply component rotation to pad position using transformation matrix
   const rotationMatrix =
     componentRotation !== 0
       ? rotate((componentRotation * Math.PI) / 180)
@@ -37,11 +43,13 @@ export function createThruHolePadFromCircuitJson({
     y: relativeY,
   })
 
-  // Determine pad shape based on plated hole shape
-  let padShape: "circle" | "oval" | "rect" = "circle"
+  let padShape: "circle" | "oval" | "rect" | "roundrect" | "custom" = "circle"
   let padSize: [number, number]
   let drill: PadDrill
   let rotation = 0
+  let roundrectRatio: number | undefined
+  let padOptions: PadOptions | undefined
+  let padPrimitives: PadPrimitives | undefined
 
   const hasHoleOffset =
     "hole_offset_x" in platedHole || "hole_offset_y" in platedHole
@@ -55,8 +63,6 @@ export function createThruHolePadFromCircuitJson({
     }
 
     if (rawOffset.x !== 0 || rawOffset.y !== 0) {
-      // KiCad's drill offset convention: positive X moves drill LEFT (inverted from normal)
-      // Y offset is relative to the pad which is already in KiCad's Y-down coordinate system
       const rotatedOffset = applyToPoint(rotationMatrix, {
         x: -rawOffset.x,
         y: rawOffset.y,
@@ -67,7 +73,6 @@ export function createThruHolePadFromCircuitJson({
   }
 
   if (platedHole.shape === "circle") {
-    // Circular plated hole
     padShape = "circle"
     padSize = [platedHole.outer_diameter, platedHole.outer_diameter]
     drill = new PadDrill({
@@ -75,7 +80,6 @@ export function createThruHolePadFromCircuitJson({
       offset: drillOffset,
     })
   } else if (platedHole.shape === "pill" || platedHole.shape === "oval") {
-    // Pill-shaped plated hole (oval)
     padShape = "oval"
     rotation = platedHole.ccw_rotation || 0
     padSize = [platedHole.outer_width, platedHole.outer_height]
@@ -86,9 +90,21 @@ export function createThruHolePadFromCircuitJson({
       offset: drillOffset,
     })
   } else if (platedHole.shape === "pill_hole_with_rect_pad") {
-    // Pill hole with rectangular pad
-    padShape = "rect"
     padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+    const minSide = Math.min(
+      platedHole.rect_pad_width,
+      platedHole.rect_pad_height,
+    )
+    if (
+      platedHole.rect_border_radius &&
+      platedHole.rect_border_radius > 0 &&
+      minSide > 0
+    ) {
+      padShape = "roundrect"
+      roundrectRatio = Math.min(0.5, platedHole.rect_border_radius / minSide)
+    } else {
+      padShape = "rect"
+    }
     drill = new PadDrill({
       oval: true,
       diameter: platedHole.hole_width,
@@ -96,18 +112,42 @@ export function createThruHolePadFromCircuitJson({
       offset: drillOffset,
     })
   } else if (platedHole.shape === "circular_hole_with_rect_pad") {
-    // Circular hole with rectangular pad
-    padShape = "rect"
     padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+    const minSide = Math.min(
+      platedHole.rect_pad_width,
+      platedHole.rect_pad_height,
+    )
+    if (
+      platedHole.rect_border_radius &&
+      platedHole.rect_border_radius > 0 &&
+      minSide > 0
+    ) {
+      padShape = "roundrect"
+      roundrectRatio = Math.min(0.5, platedHole.rect_border_radius / minSide)
+    } else {
+      padShape = "rect"
+    }
     drill = new PadDrill({
       diameter: platedHole.hole_diameter,
       offset: drillOffset,
     })
     rotation = platedHole.rect_ccw_rotation || 0
   } else if (platedHole.shape === "rotated_pill_hole_with_rect_pad") {
-    // Rotated pill hole with rectangular pad
-    padShape = "rect"
     padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+    const minSide = Math.min(
+      platedHole.rect_pad_width,
+      platedHole.rect_pad_height,
+    )
+    if (
+      platedHole.rect_border_radius &&
+      platedHole.rect_border_radius > 0 &&
+      minSide > 0
+    ) {
+      padShape = "roundrect"
+      roundrectRatio = Math.min(0.5, platedHole.rect_border_radius / minSide)
+    } else {
+      padShape = "rect"
+    }
     drill = new PadDrill({
       oval: true,
       diameter: platedHole.hole_width,
@@ -115,14 +155,43 @@ export function createThruHolePadFromCircuitJson({
       offset: drillOffset,
     })
     rotation = platedHole.rect_ccw_rotation || 0
+  } else if (
+    platedHole.shape === "hole_with_polygon_pad" &&
+    platedHole.pad_outline &&
+    platedHole.pad_outline.length >= 3
+  ) {
+    padShape = "custom"
+    padSize = [0.001, 0.001]
+    rotation = platedHole.ccw_rotation || 0
+    padOptions = new PadOptions()
+    padOptions.anchor = "circle"
+    padPrimitives = createFilledPolygonPrimitives({
+      contours: [platedHole.pad_outline],
+      center: { x: 0, y: 0 },
+    })
+    if (
+      platedHole.hole_shape === "oval" ||
+      platedHole.hole_shape === "pill" ||
+      platedHole.hole_shape === "rotated_pill"
+    ) {
+      drill = new PadDrill({
+        oval: true,
+        diameter: platedHole.hole_width ?? 0.8,
+        width: platedHole.hole_height ?? 0.8,
+        offset: drillOffset,
+      })
+    } else {
+      drill = new PadDrill({
+        diameter: platedHole.hole_diameter ?? 0.8,
+        offset: drillOffset,
+      })
+    }
   } else {
-    // Default fallback
     padShape = "circle"
     padSize = [1.6, 1.6]
     drill = new PadDrill({ diameter: 0.8, offset: drillOffset })
   }
 
-  // Generate deterministic UUID for pad
   const padData = `thruhole:${componentId}:${padNumber}:${rotatedPos.x},${rotatedPos.y}`
   const pad = new FootprintPad({
     number: String(padNumber),
@@ -130,11 +199,22 @@ export function createThruHolePadFromCircuitJson({
     shape: padShape,
     at: [rotatedPos.x, rotatedPos.y, rotation],
     size: padSize,
-    drill: drill,
-    layers: ["*.Cu", "*.Mask"],
+    drill,
+    layers: platedHole.is_covered_with_solder_mask
+      ? ["*.Cu"]
+      : ["*.Cu", "*.Mask"],
+    solderMaskMargin: platedHole.soldermask_margin,
+    roundrectRatio,
     removeUnusedLayers: false,
     uuid: generateDeterministicUuid(padData),
   })
+
+  if (padOptions) {
+    pad.options = padOptions
+  }
+  if (padPrimitives) {
+    pad.primitives = padPrimitives
+  }
 
   if (netInfo) {
     pad.net = new PadNet(netInfo.id, netInfo.name)
