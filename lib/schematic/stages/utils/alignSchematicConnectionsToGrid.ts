@@ -431,13 +431,13 @@ function getConnectionSeparations({
   for (let index = 0; index < points.length; index++) {
     const point = points[index]!
     const root = roots.get(point)
+    const isBend = bends.has(point)
     for (const other of points.slice(index + 1)) {
-      if ((bends.has(point) || bends.has(other)) && root === roots.get(other))
-        continue
+      if (isBend && bends.has(other) && root === roots.get(other)) continue
       addConnectionSeparation({ point, from: other, to: other, separations })
     }
     for (const segment of coordinates.segments) {
-      if (root === roots.get(segment.from)) continue
+      if (isBend && root === roots.get(segment.from)) continue
       addConnectionSeparation({ point, ...segment, separations })
     }
   }
