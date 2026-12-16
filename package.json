@@ -33,7 +33,7 @@
     "@tscircuit/core": "^0.0.2203",
     "@types/bun": "latest",
     "@types/earcut": "^3.0.0",
-    "circuit-json": "^0.0.547",
+    "circuit-json": "^0.0.572",
     "circuit-json-to-gltf": "0.0.118",
     "jszip": "^3.10.1",
     "kicad-to-circuit-json": "^0.0.137",
