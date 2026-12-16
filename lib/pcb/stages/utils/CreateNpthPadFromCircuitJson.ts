@@ -1,4 +1,5 @@
 import { FootprintPad, PadDrill } from "kicadts"
+import { generateDeterministicUuid } from "./generateDeterministicUuid"
 import type { PcbHole } from "circuit-json"
 import { applyToPoint, rotate, identity } from "transformation-matrix"
 
@@ -83,6 +84,6 @@ export function createNpthPadFromCircuitJson({
     drill: drill,
     layers: ["*.Cu", "*.Mask"],
     removeUnusedLayers: false,
-    uuid: crypto.randomUUID(),
+    uuid: generateDeterministicUuid(`npth:${pcbHole.pcb_hole_id}`),
   })
 }
