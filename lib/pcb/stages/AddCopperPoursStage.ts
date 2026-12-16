@@ -30,7 +30,6 @@ import {
   type PcbNetInfo,
 } from "../../types"
 import { getKicadLayer } from "../utils/layerMapping"
-import { triangulatePolygonWithHoles } from "./utils/custom-pad-geometry"
 import { generateDeterministicUuid } from "./utils/generateDeterministicUuid"
 
 const isPcbCopperPour = (
@@ -218,33 +217,53 @@ const createZonePolygons = (
   return polygons
 }
 
-const createZoneFilledPolygons = (
-  outerRing: Xy[],
-  innerRings: Xy[][],
-  kicadLayer: string,
-): ZoneFilledPolygon[] => {
-  if (outerRing.length < 3) {
-    return []
-  }
-
-  const layer = new Layer([kicadLayer])
-
-  if (innerRings.length === 0) {
-    return [
-      new ZoneFilledPolygon({
-        layer,
-        pts: new Pts(outerRing),
-      }),
-    ]
-  }
-
-  return triangulatePolygonWithHoles(outerRing, innerRings).map(
-    (triangle) =>
-      new ZoneFilledPolygon({
-        layer,
-        pts: new Pts(triangle.map((point) => new Xy(point.x, point.y))),
-      }),
+const winding = (ring: Xy[]) =>
+  Math.sign(
+    ring.reduce((sum, a, i) => {
+      const b = ring[(i + 1) % ring.length]!
+      return sum + a.x * b.y - b.x * a.y
+    }, 0),
   )
+
+// KiCad treats separate filled polygons as separate islands. Walk each
+// cutout in the opposite direction, retracing the bridge back to the fill.
+const getFilledContour = (outer: Xy[], holes: Xy[][]): Xy[] => {
+  if (!holes.length) return outer
+  let contour = outer
+  const direction = winding(outer)
+  const ordered = holes.map((hole) => {
+    const ring = winding(hole) === direction ? [...hole].reverse() : hole
+    const left = ring.reduce((a, b) =>
+      b.x < a.x || (b.x === a.x && b.y < a.y) ? b : a,
+    )
+    const start = ring.indexOf(left)
+    return [...ring.slice(start), ...ring.slice(0, start), left]
+  })
+  ordered.sort((a, b) => a[0]!.x - b[0]!.x)
+
+  // The nearest crossing to the left can lie on an earlier cutout.
+  // Processing left to right keeps bridges clear of unvisited holes.
+  for (const ring of ordered) {
+    const { x, y } = ring[0]!
+    let edge = -1
+    let hit = -Infinity
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i]!
+      const b = contour[(i + 1) % contour.length]!
+      if (y < Math.min(a.y, b.y) || y >= Math.max(a.y, b.y)) continue
+      const crossing = a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y)
+      if (crossing <= x && crossing > hit) {
+        hit = crossing
+        edge = i
+      }
+    }
+    if (edge < 0) throw new Error("Copper pour cutout outside the fill")
+    const bridge = new Xy(hit, y)
+    contour = contour
+      .slice(0, edge + 1)
+      .concat(bridge, ring, bridge, contour.slice(edge + 1))
+  }
+  return removeConsecutiveDuplicatePoints(contour)
 }
 
 export class AddCopperPoursStage extends ConverterStage<CircuitJson, KicadPcb> {
@@ -284,11 +303,12 @@ export class AddCopperPoursStage extends ConverterStage<CircuitJson, KicadPcb> {
           islandRemovalMode: 0,
         }),
         polygons: createZonePolygons(outerRing, innerRings),
-        filledPolygons: createZoneFilledPolygons(
-          outerRing,
-          innerRings,
-          kicadLayer,
-        ),
+        filledPolygons: [
+          new ZoneFilledPolygon({
+            layer: new Layer([kicadLayer]),
+            pts: new Pts(getFilledContour(outerRing, innerRings)),
+          }),
+        ],
       })
 
       const zones = kicadPcb.zones
