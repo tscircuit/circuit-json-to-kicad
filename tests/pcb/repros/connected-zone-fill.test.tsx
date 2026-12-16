@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { parseKicadPcb, type Pts, type Xy } from "kicadts"
 import { CircuitJsonToKicadPcbConverter } from "lib/pcb/CircuitJsonToKicadPcbConverter"
-import { Circuit } from "tscircuit"
+import { Circuit } from "@tscircuit/core"
 
 const area = (pts: Pts | undefined) => {
   const points = pts!.points as Xy[]
@@ -51,3 +51,30 @@ for (const count of [1, 2]) {
     )
   })
 }
+
+test("a connected plane with two cutouts exports one continuous KiCad fill", async () => {
+  const circuit = new Circuit()
+  circuit.add(
+    <board width="20mm" height="12mm" routingDisabled>
+      <hole diameter="2mm" pcbX={-4} />
+      <hole diameter="2mm" pcbX={4} />
+      <via pcbX={-8} pcbY={3} connectsTo="net.GND" />
+      <via pcbX={8} pcbY={-3} connectsTo="net.GND" />
+      <copperpour connectsTo="net.GND" layer="top" clearance="0.2mm" />
+    </board>,
+  )
+  await circuit.renderUntilSettled()
+  const converter = new CircuitJsonToKicadPcbConverter(circuit.getCircuitJson())
+  converter.runUntilFinished()
+  const pcb = parseKicadPcb(converter.getOutputString())
+  expect(pcb.vias).toHaveLength(2)
+  const zone = pcb.zones[0]!
+  expect(zone.polygons.length).toBe(3)
+  expect(zone.filledPolygons.length).toBe(1)
+
+  const [outer, ...holes] = zone.polygons
+  expect(area(zone.filledPolygons[0]!.pts)).toBeCloseTo(
+    area(outer!.pts) - holes.reduce((sum, h) => sum + area(h.pts), 0),
+    5,
+  )
+})
