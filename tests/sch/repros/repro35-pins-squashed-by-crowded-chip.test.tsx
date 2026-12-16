@@ -7,7 +7,7 @@ import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
 const groundPins = Array.from({ length: 32 }, (_, index) => index + 1)
 
-test("repro35: the ground wires of one chip do not squash the pins of another chip", async () => {
+test("repro35: the ground wires of a chip do not push the pins of unconnected parts", async () => {
   const circuit = new Circuit()
   circuit.pcbDisabled = true
   circuit.add(
@@ -25,9 +25,10 @@ test("repro35: the ground wires of one chip do not squash the pins of another ch
         anchorSide="top"
         connectsTo={groundPins.map((pin) => `U1.pin${pin}`)}
       />
+      <resistor name="R1" resistance="10k" schX={4.2} schY={0.2} />
       <chip
         name="U2"
-        schX={5.2}
+        schX={5.8}
         schY={0.2}
         schPinArrangement={{
           rightSide: {
@@ -56,20 +57,26 @@ test("repro35: the ground wires of one chip do not squash the pins of another ch
   const converter = new CircuitJsonToKicadSchConverter(circuitJson)
   converter.runUntilFinished()
   const schematic = converter.getOutput()
-  const u2 = schematic.symbols.find((symbol) =>
-    symbol.properties.some(
-      ({ key, value }) => key === "Reference" && value === "U2",
-    ),
-  )!
-  const pinHeights = schematic
-    .libSymbols!.symbols.find(({ libraryId }) => libraryId === u2.libraryId)!
-    .subSymbols.flatMap((unit) => unit.pins)
-    .map((pin) => pin.at!.y)
-  const pinGaps = pinHeights
-    .slice(1)
-    .map((height, index) => Number((pinHeights[index]! - height).toFixed(2)))
+  const getPinHeights = (reference: string) => {
+    const { libraryId } = schematic.symbols.find((symbol) =>
+      symbol.properties.some(
+        ({ key, value }) => key === "Reference" && value === reference,
+      ),
+    )!
+    return schematic
+      .libSymbols!.symbols.find((symbol) => symbol.libraryId === libraryId)!
+      .subSymbols.flatMap((unit) => unit.pins)
+      .map((pin) => pin.at!.y)
+  }
+
+  // R1 is not connected to U1, so its pins stay level with its body.
+  expect(getPinHeights("R1")).toEqual([0, 0])
 
   // U2's pins are 3 mm apart in tscircuit: two or three steps on KiCad's grid.
+  const u2Pins = getPinHeights("U2")
+  const pinGaps = u2Pins
+    .slice(1)
+    .map((height, index) => Number((u2Pins[index]! - height).toFixed(2)))
   expect(pinGaps).toEqual([
     3.81, 2.54, 2.54, 3.81, 2.54, 3.81, 2.54, 2.54, 3.81,
   ])
