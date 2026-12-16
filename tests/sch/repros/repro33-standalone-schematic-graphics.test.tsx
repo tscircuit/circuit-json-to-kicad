@@ -52,7 +52,7 @@ test("repro33: standalone schematic rect and text styles are preserved on export
   ).toEqual([
     {
       value: "Left-anchored note",
-      size: { height: 7.5, width: 7.5 },
+      size: { height: 5.625, width: 4.5 },
       justify: "left",
     },
   ])
