@@ -227,6 +227,54 @@ type PinPlacement = {
   bounds: Record<"x" | "y", AxisPoint>
 }
 
+type BodyPlacement = {
+  originIndex: number
+  pins: {
+    pointIndex: number
+    lowerOffset: number
+    drawnOffset: number
+    isSidewaysLead: boolean
+  }[]
+}
+
+/** A lead is drawn slanted when its pin is pushed sideways and the body stays.
+ * Slide the body along while that makes every sideways lead straighter. Gains
+ * of less than half a grid step are only rounding and not worth a move. The
+ * positions of pins, wires, and labels are already final and stay the same.
+ */
+function slideBodyAlongWithLeads({
+  body: { originIndex, pins },
+  positions,
+}: {
+  body: BodyPlacement
+  positions: number[]
+}): void {
+  const leads = pins.filter((pin) => pin.isSidewaysLead)
+  if (leads.length === 0) return
+  const getSlant = (
+    { pointIndex, drawnOffset }: (typeof leads)[number],
+    origin: number,
+  ) =>
+    Math.abs(
+      (positions[pointIndex]! - origin) * KICAD_CONNECTION_GRID_INTERNAL_UNITS -
+        drawnOffset,
+    )
+  const furthest = Math.min(
+    ...pins.map((pin) => positions[pin.pointIndex]! - pin.lowerOffset),
+  )
+  let origin = positions[originIndex]!
+  while (
+    origin < furthest &&
+    leads.every(
+      (lead) =>
+        getSlant(lead, origin) - getSlant(lead, origin + 1) >=
+        KICAD_CONNECTION_GRID_INTERNAL_UNITS / 2,
+    )
+  )
+    origin++
+  positions[originIndex] = origin
+}
+
 /** Solve pin positions and instance origins together. Attachment bounds keep
  * pins outside the unchanged bodies and on their edges. Separation constraints
  * keep distinct contacts apart without requiring a different row for every
@@ -275,7 +323,7 @@ function placeSheetAxis({
     )
   }
   for (const [index, position] of preferred) positions[index] = position
-  const origins = new Map<SchematicComponentId, number>()
+  const bodies = new Map<SchematicComponentId, BodyPlacement>()
   const constraints: { from: number; to: number; distance: number }[] = []
   for (let index = 1; index < sorted.length; index++) {
     constraints.push({ from: index - 1, to: index, distance: 0 })
@@ -295,14 +343,15 @@ function placeSheetAxis({
     })
   }
   for (const pin of pins) {
-    let originIndex = origins.get(pin.componentId)
-    if (originIndex === undefined) {
-      originIndex = positions.length
-      origins.set(pin.componentId, originIndex)
+    let body = bodies.get(pin.componentId)
+    if (!body) {
+      body = { originIndex: positions.length, pins: [] }
+      bodies.set(pin.componentId, body)
       positions.push(
         Math.round(pin.origin[axis] / KICAD_CONNECTION_GRID_INTERNAL_UNITS),
       )
     }
+    const { originIndex } = body
     const pointIndex = indices.get(pin.position[axis])!
     const bounds = pin.bounds[axis]
     const lower = Math.ceil(
@@ -317,6 +366,13 @@ function placeSheetAxis({
       constraints.push({ from: originIndex, to: pointIndex, distance: lower })
     if (Number.isFinite(upper))
       constraints.push({ from: pointIndex, to: originIndex, distance: -upper })
+    body.pins.push({
+      pointIndex,
+      lowerOffset: lower,
+      drawnOffset: pin.position[axis] - pin.origin[axis],
+      isSidewaysLead:
+        pin.attachment?.type === "lead" && pin.direction[axis] === 0,
+    })
   }
   for (let iteration = 0; iteration < positions.length; iteration++) {
     let changed = false
@@ -327,7 +383,9 @@ function placeSheetAxis({
         changed = true
       }
     }
-    if (!changed)
+    if (!changed) {
+      for (const body of bodies.values())
+        slideBodyAlongWithLeads({ body, positions })
       return {
         coordinates: new Map(
           sorted.map((coordinate, index) => [
@@ -336,12 +394,13 @@ function placeSheetAxis({
           ]),
         ),
         origins: new Map(
-          [...origins].map(([id, index]) => [
+          [...bodies].map(([id, { originIndex }]) => [
             id,
-            positions[index]! * KICAD_CONNECTION_GRID_INTERNAL_UNITS,
+            positions[originIndex]! * KICAD_CONNECTION_GRID_INTERNAL_UNITS,
           ]),
         ),
       }
+    }
   }
   throw new GridPlacementError(
     "Cannot fit schematic connections on KiCad's 1.27 mm grid without changing symbol bodies or rerouting wires.",
