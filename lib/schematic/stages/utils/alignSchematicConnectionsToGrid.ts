@@ -365,12 +365,54 @@ type ConnectionCoordinates = {
   y: Set<number>
   points: Map<number, Map<number, Point>>
   segments: { from: Point; to: Point }[]
+  /** Pins, labels, junctions, and no-connects. Other points are wire ends. */
+  contacts: Set<Point>
+}
+
+type Wiring = {
+  /** The other ends of all wire segments that end at a point. */
+  neighbors: Map<Point, Set<Point>>
+  /** Points have the same root when wires already connect them. */
+  roots: Map<Point, Point>
+}
+
+/** KiCad connects wires at their endpoints. A wire that only touches the middle
+ * of another wire is not connected to it, so it gets a different root.
+ */
+function getWiring({ segments }: ConnectionCoordinates): Wiring {
+  const neighbors = new Map<Point, Set<Point>>()
+  for (const { from, to } of segments) {
+    if (!neighbors.has(from)) neighbors.set(from, new Set())
+    if (!neighbors.has(to)) neighbors.set(to, new Set())
+    if (from === to) continue
+    neighbors.get(from)!.add(to)
+    neighbors.get(to)!.add(from)
+  }
+  const roots = new Map<Point, Point>()
+  for (const root of neighbors.keys()) {
+    if (roots.has(root)) continue
+    const pending = [root]
+    for (const point of pending) {
+      if (roots.has(point)) continue
+      roots.set(point, root)
+      pending.push(...neighbors.get(point)!)
+    }
+  }
+  return { neighbors, roots }
 }
 
 /** Keep distinct points and point/wire pairs apart on a separating axis.
  * Distant wiring can share a row or column; electrical contacts cannot merge.
+ * Bends in the same wires can merge. Giving each one its own row or column
+ * would push every other part of the sheet aside without keeping nets apart.
  */
-function getConnectionSeparations(coordinates: ConnectionCoordinates) {
+function getConnectionSeparations({
+  coordinates,
+  wiring: { neighbors, roots },
+}: {
+  coordinates: ConnectionCoordinates
+  wiring: Wiring
+}) {
   const separations = {
     x: new Map<number, number>(),
     y: new Map<number, number>(),
@@ -378,12 +420,24 @@ function getConnectionSeparations(coordinates: ConnectionCoordinates) {
   const points = [...coordinates.points.values()].flatMap((column) => [
     ...column.values(),
   ])
+  // A loose wire end is not a bend: merging it would remove the visible stub.
+  const bends = new Set(
+    points.filter(
+      (point) =>
+        !coordinates.contacts.has(point) &&
+        (neighbors.get(point)?.size ?? 0) > 1,
+    ),
+  )
   for (let index = 0; index < points.length; index++) {
     const point = points[index]!
+    const root = roots.get(point)
     for (const other of points.slice(index + 1)) {
+      if ((bends.has(point) || bends.has(other)) && root === roots.get(other))
+        continue
       addConnectionSeparation({ point, from: other, to: other, separations })
     }
     for (const segment of coordinates.segments) {
+      if (root === roots.get(segment.from)) continue
       addConnectionSeparation({ point, ...segment, separations })
     }
   }
@@ -444,17 +498,21 @@ function placeConnectionPoint({
 
 /** Diagonal wires are allowed when their contacts survive grid placement.
  * Check all wires as well, so a changed separation rule cannot silently join
- * separate nets or disconnect a pin, label, endpoint, or junction.
+ * separate nets or disconnect a pin, label, endpoint, or junction. Points may
+ * only land on wires that they were already connected to.
  */
 function validateConnectionPlacement({
   coordinates,
+  wiring: { roots },
   grid,
 }: {
   coordinates: ConnectionCoordinates
+  wiring: Wiring
   grid: SchematicConnectionGrid
 }): void {
   for (const column of coordinates.points.values()) {
     for (const point of column.values()) {
+      const root = roots.get(point)
       const placedPoint = placeConnectionPoint({ point, grid })
       for (const { from, to } of coordinates.segments) {
         const connected = isPointOnSegment({ point, from, to })
@@ -463,7 +521,10 @@ function validateConnectionPlacement({
           from: placeConnectionPoint({ point: from, grid }),
           to: placeConnectionPoint({ point: to, grid }),
         })
-        if (connected !== remainsConnected)
+        if (
+          connected !== remainsConnected &&
+          (connected || root !== roots.get(from))
+        )
           throw new GridPlacementError(
             "Grid placement would change a wire connection. Reroute the wire before exporting.",
           )
@@ -472,6 +533,25 @@ function validateConnectionPlacement({
   }
 }
 
+/** Add the end of a wire segment, reusing the point already at its position. */
+function addWirePoint({
+  coordinates,
+  point,
+}: {
+  coordinates: ConnectionCoordinates
+  point: Point
+}): Point {
+  coordinates.x.add(point.x)
+  coordinates.y.add(point.y)
+  let column = coordinates.points.get(point.x)
+  if (!column) coordinates.points.set(point.x, (column = new Map()))
+  const existing = column.get(point.y)
+  if (existing) return existing
+  column.set(point.y, point)
+  return point
+}
+
+/** Add a pin, label, junction, or no-connect marker. */
 function addConnectionCoordinates({
   coordinates,
   point,
@@ -479,11 +559,7 @@ function addConnectionCoordinates({
   coordinates: ConnectionCoordinates
   point: Point
 }): void {
-  coordinates.x.add(point.x)
-  coordinates.y.add(point.y)
-  let column = coordinates.points.get(point.x)
-  if (!column) coordinates.points.set(point.x, (column = new Map()))
-  column.set(point.y, point)
+  coordinates.contacts.add(addWirePoint({ coordinates, point }))
 }
 
 /** Align electrical contacts to KiCad's 1.27 mm connection grid while keeping
@@ -511,6 +587,7 @@ export function alignSchematicConnectionsToGrid(
     y: new Set(),
     points: new Map(),
     segments: [],
+    contacts: new Set(),
   }
   const labelSpans: Record<"x" | "y", [number, number][]> = { x: [], y: [] }
   const pinPlacements: PinPlacement[] = []
@@ -619,9 +696,10 @@ export function alignSchematicConnectionsToGrid(
         transform: ctx.c2kMatSch!,
         point: edge.to,
       })
-      coordinates.segments.push({ from, to })
-      addConnectionCoordinates({ coordinates, point: from })
-      addConnectionCoordinates({ coordinates, point: to })
+      coordinates.segments.push({
+        from: addWirePoint({ coordinates, point: from }),
+        to: addWirePoint({ coordinates, point: to }),
+      })
     }
     for (const point of trace.junctions)
       addConnectionCoordinates({
@@ -686,7 +764,8 @@ export function alignSchematicConnectionsToGrid(
         }),
       })
   }
-  const separations = getConnectionSeparations(coordinates)
+  const wiring = getWiring(coordinates)
+  const separations = getConnectionSeparations({ coordinates, wiring })
   const x = placeSheetAxis({
     coordinates: coordinates.x,
     pins: pinPlacements,
@@ -702,7 +781,7 @@ export function alignSchematicConnectionsToGrid(
     separations: separations.y,
   })
   const grid = { x: x.coordinates, y: y.coordinates }
-  validateConnectionPlacement({ coordinates, grid })
+  validateConnectionPlacement({ coordinates, wiring, grid })
   const origins = new Map(
     [...x.origins].map(([id, xCoordinate]) => [
       id,

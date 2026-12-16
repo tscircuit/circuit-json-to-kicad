@@ -45,10 +45,9 @@ test("KiCad draws TEMP_SENSE alongside its wire instead of above the wire end", 
     .getOutput()
     .labels.find((label) => label.value === "TEMP_SENSE")!
   const traces = circuitJson.filter((row) => row.type === "schematic_trace")
-  const wireIndex = traces
-    .slice(0, traces.indexOf(trace))
-    .reduce((count, row) => count + row.edges.length, 0)
-  const [from, to] = converter.getOutput().wires[wireIndex]!.points!.points
+  expect(traces.at(-1)).toBe(trace)
+  expect(trace.edges).toHaveLength(1)
+  const [from, to] = converter.getOutput().wires.at(-1)!.points!.points
   if (!(from instanceof Xy) || !(to instanceof Xy))
     throw new Error("Missing wire endpoints")
   expect(label.at!.x).toBe(from.x)

@@ -7,7 +7,7 @@ import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
 const pins = Array.from({ length: 32 }, (_, index) => index + 1)
 
-test("repro35: the ground wires of a chip bend the legs of an unconnected resistor", async () => {
+test("repro35: the ground wires of a chip do not bend the legs of an unconnected resistor", async () => {
   const circuit = new Circuit()
   circuit.pcbDisabled = true
   circuit.add(
@@ -34,7 +34,7 @@ test("repro35: the ground wires of a chip bend the legs of an unconnected resist
   const converter = new CircuitJsonToKicadSchConverter(circuitJson)
   converter.runUntilFinished()
 
-  // BUG: R1 is not connected to U1, but its pins are 8.89 mm below its body.
+  // R1 is not connected to U1, so its pins stay level with its body.
   const resistor = converter
     .getOutput()
     .libSymbols!.symbols.find((symbol) =>
@@ -42,7 +42,7 @@ test("repro35: the ground wires of a chip bend the legs of an unconnected resist
     )!
   expect(
     resistor.subSymbols.flatMap((unit) => unit.pins).map((pin) => pin.at!.y),
-  ).toEqual([-8.89, -8.89])
+  ).toEqual([0, 0])
 
   const kicadSnapshot = await takeKicadSnapshot({
     kicadFileContent: converter.getOutputString(),
