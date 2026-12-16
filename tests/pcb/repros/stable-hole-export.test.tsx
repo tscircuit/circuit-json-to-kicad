@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Circuit } from "@tscircuit/core"
 import { CircuitJsonToKicadPcbConverter } from "lib/pcb/CircuitJsonToKicadPcbConverter"
 
-test.failing("repeated exports keep distinct, stable footprint hole IDs", async () => {
+test("repeated exports keep distinct, stable footprint hole IDs", async () => {
   const circuit = new Circuit()
   circuit.add(
     <board width={12} height={8} schematicDisabled>
