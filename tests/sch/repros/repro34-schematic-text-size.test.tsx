@@ -5,7 +5,7 @@ import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadP
 import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapshot"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test("repro34: schematic titles are drawn larger in KiCad than in tscircuit", async () => {
+test("repro34: schematic titles keep their size in KiCad", async () => {
   const circuit = new Circuit()
 
   circuit.add(
@@ -58,8 +58,6 @@ test("repro34: schematic titles are drawn larger in KiCad than in tscircuit", as
   })
   expect(kicadSnapshot.exitCode).toBe(0)
 
-  // BUG: both titles fit inside their frames in tscircuit (top), but in KiCad
-  // (bottom) the first one runs into the second.
   expect(
     stackCircuitJsonKicadPngs(
       await takeCircuitJsonSnapshot({

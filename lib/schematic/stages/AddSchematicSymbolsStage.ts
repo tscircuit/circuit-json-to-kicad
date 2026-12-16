@@ -28,6 +28,7 @@ import { type ConverterContext, ConverterStage } from "../../types"
 import { getReferenceDesignator } from "../../utils/getKicadCompatibleComponentName"
 import { getSchematicSymbolData } from "../getSchematicSymbolData"
 import { resolveSchematicComponentSymbol } from "../resolveSchematicComponentSymbol"
+import { getKicadTextSize } from "./utils/getKicadTextSize"
 import {
   getTextJustificationFromAnchor,
   type TextJustification,
@@ -150,11 +151,12 @@ export class AddSchematicSymbolsStage extends ConverterStage<
       }
       const customReferencePosition = this.getTextPosition(customReferenceText)
       const referencePosition = customReferencePosition?.position ?? refTextPos
-      let referenceFontSize = DEFAULT_PROPERTY_FONT_SIZE
-      if (customReferenceText) {
-        referenceFontSize =
-          customReferenceText.font_size * this.ctx.kicadSchematicScaleFactor!
-      }
+      const referenceSize = customReferenceText
+        ? getKicadTextSize({
+            fontSize: customReferenceText.font_size,
+            scaleFactor: this.ctx.kicadSchematicScaleFactor!,
+          })
+        : DEFAULT_PROPERTY_FONT_SIZE
 
       // Add properties for this instance, applying metadata if available
       const refMeta = symbolMetadata?.properties?.Reference
@@ -170,7 +172,7 @@ export class AddSchematicSymbolsStage extends ConverterStage<
           customReferenceText?.rotation ?? 0,
         ],
         effects: this.createTextEffects(
-          Number(refMeta?.effects?.font?.size?.x ?? referenceFontSize),
+          refMeta?.effects?.font?.size?.x ?? referenceSize,
           {
             hide:
               refMeta?.effects?.hide ??
@@ -725,14 +727,14 @@ export class AddSchematicSymbolsStage extends ConverterStage<
    * Creates text effects for properties
    */
   private createTextEffects(
-    size: number,
+    size: number | { height: number; width: number },
     {
       hide = false,
       justify,
     }: { hide?: boolean; justify?: TextJustification } = {},
   ): TextEffects {
     const font = new TextEffectsFont()
-    font.size = { height: size, width: size }
+    font.size = typeof size === "number" ? { height: size, width: size } : size
 
     const justifyObj = justify ? new TextEffectsJustify(justify) : undefined
 

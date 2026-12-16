@@ -27,6 +27,7 @@ import { ConverterStage } from "../../types"
 import { getSchematicArcPoints } from "../getSchematicArcPoints"
 import { createInlineTraceLabel } from "./utils/createInlineTraceLabel"
 import { getTextJustificationFromAnchor } from "./utils/getTextJustificationFromAnchor"
+import { getKicadTextSize } from "./utils/getKicadTextSize"
 import { parseColor } from "./utils/parseColor"
 
 const DEFAULT_SECTION_TEXT_SIZE_MM = 1.27
@@ -256,11 +257,10 @@ export class AddSchematicGraphicsStage extends ConverterStage<
           }
           font.color = DEFAULT_SECTION_TEXT_COLOR
         } else {
-          const fontSize = Math.max(
-            0.01,
-            text.font_size * (this.ctx.kicadSchematicScaleFactor ?? 1),
-          )
-          font.size = { height: fontSize, width: fontSize }
+          font.size = getKicadTextSize({
+            fontSize: text.font_size,
+            scaleFactor: this.ctx.kicadSchematicScaleFactor ?? 1,
+          })
           font.color = parseColor(text.color) ?? DEFAULT_SECTION_TEXT_COLOR
         }
 
