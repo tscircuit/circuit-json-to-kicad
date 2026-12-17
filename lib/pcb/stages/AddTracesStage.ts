@@ -29,12 +29,30 @@ type PcbTraceRoutePointWithThroughPad =
   | PcbTraceRoutePoint
   | PcbTraceRoutePointThroughPad
 
+function getExplicitWireLayer(
+  point: PcbTraceRoutePointWithThroughPad,
+): string | undefined {
+  if ("layer" in point) {
+    return point.layer
+  }
+
+  return undefined
+}
+
 function getRoutePointLayer(
   point: PcbTraceRoutePointWithThroughPad,
   pointRoleInSegment: "start" | "end",
 ): string | undefined {
   if ("layer" in point) {
     return point.layer
+  }
+
+  if (point.route_type === "via") {
+    if (pointRoleInSegment === "start") {
+      return point.to_layer
+    }
+
+    return point.from_layer
   }
 
   if (point.route_type === "through_pad") {
@@ -123,6 +141,26 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
       route[0]!,
       "start",
     )
+    let lastKnownWidth: number | undefined = getRoutePointWidth(route[0]!)
+
+    const advanceTracking = (
+      startPoint: PcbTraceRoutePointWithThroughPad,
+      endPoint: PcbTraceRoutePointWithThroughPad,
+    ) => {
+      const nextLayer =
+        getRoutePointLayer(endPoint, "start") ??
+        getRoutePointLayer(endPoint, "end") ??
+        getRoutePointLayer(startPoint, "start")
+      if (nextLayer) {
+        lastKnownLayer = nextLayer
+      }
+
+      const nextWidth =
+        getRoutePointWidth(endPoint) ?? getRoutePointWidth(startPoint)
+      if (nextWidth !== undefined) {
+        lastKnownWidth = nextWidth
+      }
+    }
 
     // Create segments for each pair of points in the route
     for (let i = 0; i < route.length - 1; i++) {
@@ -145,6 +183,7 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
         transformedStart.x === transformedEnd.x &&
         transformedStart.y === transformedEnd.y
       ) {
+        advanceTracking(startPoint, endPoint)
         continue
       }
 
@@ -195,6 +234,8 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
       }
 
       const segmentLayerSource =
+        getExplicitWireLayer(startPoint) ??
+        getExplicitWireLayer(endPoint) ??
         getRoutePointLayer(startPoint, "start") ??
         getRoutePointLayer(endPoint, "end") ??
         lastKnownLayer
@@ -211,6 +252,7 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
         width:
           getRoutePointWidth(startPoint) ??
           getRoutePointWidth(endPoint) ??
+          lastKnownWidth ??
           trace.width ??
           0.25,
         net: new SegmentNet(netInfo?.id ?? 0),
@@ -222,15 +264,7 @@ export class AddTracesStage extends ConverterStage<CircuitJson, KicadPcb> {
       segments.push(segment)
       kicadPcb.segments = segments
 
-      const startLayer = getRoutePointLayer(startPoint, "start")
-      const endLayer = getRoutePointLayer(endPoint, "end")
-
-      if (startLayer) {
-        lastKnownLayer = startLayer
-      }
-      if (endLayer) {
-        lastKnownLayer = endLayer
-      }
+      advanceTracking(startPoint, endPoint)
     }
 
     this.tracesProcessed++
