@@ -1,6 +1,7 @@
 import type {
   CircuitJson,
   SchematicArc as CircuitSchematicArc,
+  SchematicCircle as CircuitSchematicCircle,
   SchematicLine as CircuitSchematicLine,
   SchematicPath as CircuitSchematicPath,
   SchematicRect as CircuitSchematicRect,
@@ -37,6 +38,7 @@ const DEFAULT_SECTION_TEXT_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
 const isStandaloneSchematicElement = (
   element:
     | CircuitSchematicArc
+    | CircuitSchematicCircle
     | CircuitSchematicLine
     | CircuitSchematicPath
     | CircuitSchematicRect
@@ -67,6 +69,9 @@ export class AddSchematicGraphicsStage extends ConverterStage<
     const schematicArcs = (db.schematic_arc?.list() || []).filter(
       isStandaloneSchematicElement,
     )
+    const schematicCircles = (db.schematic_circle?.list() || []).filter(
+      isStandaloneSchematicElement,
+    )
     const schematicTexts = (db.schematic_text?.list() || []).filter(
       isStandaloneSchematicElement,
     )
@@ -80,6 +85,7 @@ export class AddSchematicGraphicsStage extends ConverterStage<
     if (
       schematicLines.length === 0 &&
       schematicArcs.length === 0 &&
+      schematicCircles.length === 0 &&
       schematicTexts.length === 0 &&
       schematicRects.length === 0 &&
       schematicPaths.length === 0
@@ -115,6 +121,74 @@ export class AddSchematicGraphicsStage extends ConverterStage<
             uuid: crypto.randomUUID(),
           }),
         )
+      }
+      kicadSch.arcs = arcs
+    }
+
+    if (schematicCircles.length > 0) {
+      const arcs = kicadSch.arcs || []
+      for (const circle of schematicCircles) {
+        const radius = circle.radius ?? 0
+        if (radius <= 0) continue
+
+        const cx = circle.center.x
+        const cy = circle.center.y
+        const right = applyToPoint(this.ctx.c2kMatSch, {
+          x: cx + radius,
+          y: cy,
+        })
+        const top = applyToPoint(this.ctx.c2kMatSch, {
+          x: cx,
+          y: cy + radius,
+        })
+        const left = applyToPoint(this.ctx.c2kMatSch, {
+          x: cx - radius,
+          y: cy,
+        })
+        const bottom = applyToPoint(this.ctx.c2kMatSch, {
+          x: cx,
+          y: cy - radius,
+        })
+
+        const strokeWidth =
+          (circle.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
+        const strokeType = circle.is_dashed ? "dash" : "default"
+        const strokeColor =
+          parseColor(circle.color) ?? DEFAULT_SECTION_LINE_COLOR
+        const fillColor = circle.fill_color
+          ? parseColor(circle.fill_color)
+          : undefined
+        const fillType = circle.is_filled
+          ? fillColor
+            ? "color"
+            : "background"
+          : "none"
+
+        const semicircles = [
+          { start: right, mid: top, end: left },
+          { start: left, mid: bottom, end: right },
+        ]
+        for (const semi of semicircles) {
+          const stroke = new Stroke()
+          stroke.width = strokeWidth
+          stroke.type = strokeType
+          stroke.color = strokeColor
+
+          const fill = new SymbolArcFill()
+          fill.type = fillType
+          if (fillColor) fill.color = fillColor
+
+          arcs.push(
+            new SchematicArc({
+              start: semi.start,
+              mid: semi.mid,
+              end: semi.end,
+              stroke,
+              fill,
+              uuid: crypto.randomUUID(),
+            }),
+          )
+        }
       }
       kicadSch.arcs = arcs
     }
