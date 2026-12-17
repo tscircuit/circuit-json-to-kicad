@@ -370,16 +370,20 @@ type ConnectionCoordinates = {
 }
 
 type Wiring = {
-  /** The other ends of all wire segments that end at a point. */
-  neighbors: Map<Point, Set<Point>>
   /** Points have the same root when wires already connect them. */
   roots: Map<Point, Point>
+  /** Points where wire segments meet that are not contacts. A loose wire end is
+   * not a bend: merging it would remove the visible stub.
+   */
+  bends: Set<Point>
 }
 
-/** KiCad connects wires at their endpoints. A wire that only touches the middle
- * of another wire is not connected to it, so it gets a different root.
+/** KiCad connects wires where their endpoints meet. A wire that ends on the
+ * middle of another wire is only connected to it by a junction dot. Roots
+ * follow endpoints only, so such a junction leaves the two wires with different
+ * roots: fewer bends can merge, but separate nets never do.
  */
-function getWiring({ segments }: ConnectionCoordinates): Wiring {
+function getWiring({ segments, contacts }: ConnectionCoordinates): Wiring {
   const neighbors = new Map<Point, Set<Point>>()
   for (const { from, to } of segments) {
     if (!neighbors.has(from)) neighbors.set(from, new Set())
@@ -398,7 +402,10 @@ function getWiring({ segments }: ConnectionCoordinates): Wiring {
       pending.push(...neighbors.get(point)!)
     }
   }
-  return { neighbors, roots }
+  const bends = new Set<Point>()
+  for (const [point, ends] of neighbors)
+    if (ends.size > 1 && !contacts.has(point)) bends.add(point)
+  return { roots, bends }
 }
 
 /** Keep distinct points and point/wire pairs apart on a separating axis.
@@ -408,7 +415,7 @@ function getWiring({ segments }: ConnectionCoordinates): Wiring {
  */
 function getConnectionSeparations({
   coordinates,
-  wiring: { neighbors, roots },
+  wiring: { roots, bends },
 }: {
   coordinates: ConnectionCoordinates
   wiring: Wiring
@@ -420,14 +427,6 @@ function getConnectionSeparations({
   const points = [...coordinates.points.values()].flatMap((column) => [
     ...column.values(),
   ])
-  // A loose wire end is not a bend: merging it would remove the visible stub.
-  const bends = new Set(
-    points.filter(
-      (point) =>
-        !coordinates.contacts.has(point) &&
-        (neighbors.get(point)?.size ?? 0) > 1,
-    ),
-  )
   for (let index = 0; index < points.length; index++) {
     const point = points[index]!
     const root = roots.get(point)
@@ -498,12 +497,13 @@ function placeConnectionPoint({
 
 /** Diagonal wires are allowed when their contacts survive grid placement.
  * Check all wires as well, so a changed separation rule cannot silently join
- * separate nets or disconnect a pin, label, endpoint, or junction. Points may
- * only land on wires that they were already connected to.
+ * separate nets or disconnect a pin, label, endpoint, or junction. Only a bend
+ * may land on a wire that it was not on before, and only on a wire that it is
+ * already connected to: bends of the same wires can share a row or column.
  */
 function validateConnectionPlacement({
   coordinates,
-  wiring: { roots },
+  wiring: { roots, bends },
   grid,
 }: {
   coordinates: ConnectionCoordinates
@@ -513,6 +513,7 @@ function validateConnectionPlacement({
   for (const column of coordinates.points.values()) {
     for (const point of column.values()) {
       const root = roots.get(point)
+      const isBend = bends.has(point)
       const placedPoint = placeConnectionPoint({ point, grid })
       for (const { from, to } of coordinates.segments) {
         const connected = isPointOnSegment({ point, from, to })
@@ -521,10 +522,8 @@ function validateConnectionPlacement({
           from: placeConnectionPoint({ point: from, grid }),
           to: placeConnectionPoint({ point: to, grid }),
         })
-        if (
-          connected !== remainsConnected &&
-          (connected || root !== roots.get(from))
-        )
+        const landsOnOwnWire = !connected && isBend && root === roots.get(from)
+        if (connected !== remainsConnected && !landsOnOwnWire)
           throw new GridPlacementError(
             "Grid placement would change a wire connection. Reroute the wire before exporting.",
           )

@@ -2,6 +2,7 @@ import { expect } from "bun:test"
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { basename } from "node:path"
 import type { CircuitJson } from "circuit-json"
+import { parseKicadSch, Xy } from "kicadts"
 import { CircuitJsonToKicadSchConverter } from "lib"
 import { takeSchematicSheetsSnapshot } from "./take-schematic-sheets-snapshot"
 
@@ -49,6 +50,22 @@ export const runGeneratedSystemRepro = async (params: {
     ...sourceSheets.map((sheet) => `${String(sheet.name)}.kicad_sch`),
   ])
   await params.assertKicadSchematicFiles?.(kicadSchematicFiles)
+
+  // Grid placement can put both ends of a short wire on one point. Such a wire
+  // draws nothing, so it must not be written.
+  expect(
+    kicadSchematicFiles.flatMap(({ filename, content }) =>
+      parseKicadSch(content).wires.flatMap((wire) => {
+        const [from, to] = wire.points!.points
+        return from instanceof Xy &&
+          to instanceof Xy &&
+          from.x === to.x &&
+          from.y === to.y
+          ? [`${filename} (${from.x}, ${from.y})`]
+          : []
+      }),
+    ),
+  ).toEqual([])
 
   const { stackedPng, svgFiles, svgNames } = await takeSchematicSheetsSnapshot({
     circuitJson,
