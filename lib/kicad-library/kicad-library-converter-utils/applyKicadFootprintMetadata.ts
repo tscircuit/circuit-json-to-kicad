@@ -1,10 +1,12 @@
 import { applyCustomFootprintProperties } from "../../pcb/stages/utils/applyCustomFootprintProperties"
 import {
-  parseKicadSexpr,
+  EmbeddedFonts,
   Footprint,
+  FootprintAttr,
   Property,
   TextEffects,
   TextEffectsFont,
+  parseKicadSexpr,
 } from "kicadts"
 import type { KicadFootprintMetadata, KicadEffects } from "@tscircuit/props"
 import { generateDeterministicUuid } from "../../pcb/stages/utils/generateDeterministicUuid"
@@ -62,7 +64,7 @@ export function applyKicadFootprintMetadata(
 
     // Apply embedded fonts setting
     if (metadata.embeddedFonts !== undefined) {
-      // The footprint already has embeddedFonts set, we just update the value
+      footprint.embeddedFonts = new EmbeddedFonts(metadata.embeddedFonts)
     }
 
     // Apply properties if provided
@@ -167,7 +169,8 @@ export function applyKicadFootprintMetadata(
     }
 
     // Apply attributes if provided
-    if (metadata.attributes && footprint.attr) {
+    if (metadata.attributes) {
+      footprint.attr ??= new FootprintAttr()
       if (metadata.attributes.through_hole) {
         footprint.attr.type = "through_hole"
       } else if (metadata.attributes.smd) {
