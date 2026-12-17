@@ -227,52 +227,77 @@ type PinPlacement = {
   bounds: Record<"x" | "y", AxisPoint>
 }
 
+type BodyPin = { pointIndex: number; lowerOffset: number; upperOffset: number }
+
+/** A lead across the axis is straight when its pin is `straightOffset` from
+ * the instance origin.
+ */
+type SidewaysLead = { pointIndex: number; straightOffset: number }
+
 type BodyPlacement = {
   originIndex: number
-  pins: {
-    pointIndex: number
-    lowerOffset: number
-    drawnOffset: number
-    isSidewaysLead: boolean
-  }[]
+  pins: BodyPin[]
+  sidewaysLeads: SidewaysLead[]
+}
+
+/** The summed sideways distance of each lead's pin from where its lead is
+ * straight, with the instance origin at `originPosition` grid steps.
+ */
+function getTotalLeadSlant({
+  sidewaysLeads,
+  positions,
+  originPosition,
+}: {
+  sidewaysLeads: SidewaysLead[]
+  positions: number[]
+  originPosition: number
+}): number {
+  return sidewaysLeads.reduce(
+    (total, { pointIndex, straightOffset }) =>
+      total +
+      Math.abs(
+        (positions[pointIndex]! - originPosition) *
+          KICAD_CONNECTION_GRID_INTERNAL_UNITS -
+          straightOffset,
+      ),
+    0,
+  )
 }
 
 /** A lead is drawn slanted when its pin is pushed sideways and the body stays.
- * Slide the body along while that makes every sideways lead straighter. Gains
- * of less than half a grid step are only rounding and not worth a move. The
- * positions of pins, wires, and labels are already final and stay the same.
+ * Move the body to where its leads slant least in total, as far as the bounds
+ * of its other pins allow. Pins, wires, and labels keep their final positions.
  */
-function slideBodyAlongWithLeads({
-  body: { originIndex, pins },
+function placeOriginAtLeads({
+  body: { originIndex, pins, sidewaysLeads },
   positions,
 }: {
   body: BodyPlacement
   positions: number[]
 }): void {
-  const leads = pins.filter((pin) => pin.isSidewaysLead)
-  if (leads.length === 0) return
-  const getSlant = (
-    { pointIndex, drawnOffset }: (typeof leads)[number],
-    origin: number,
-  ) =>
-    Math.abs(
-      (positions[pointIndex]! - origin) * KICAD_CONNECTION_GRID_INTERNAL_UNITS -
-        drawnOffset,
-    )
-  const furthest = Math.min(
+  if (sidewaysLeads.length === 0) return
+  const lowestOriginPosition = Math.max(
+    ...pins.map((pin) => positions[pin.pointIndex]! - pin.upperOffset),
+  )
+  const highestOriginPosition = Math.min(
     ...pins.map((pin) => positions[pin.pointIndex]! - pin.lowerOffset),
   )
-  let origin = positions[originIndex]!
-  while (
-    origin < furthest &&
-    leads.every(
-      (lead) =>
-        getSlant(lead, origin) - getSlant(lead, origin + 1) >=
-        KICAD_CONNECTION_GRID_INTERNAL_UNITS / 2,
+  // The total slant is convex in the origin position: walk downhill to its
+  // minimum.
+  let originPosition = positions[originIndex]!
+  for (const step of [1, -1]) {
+    while (
+      originPosition + step >= lowestOriginPosition &&
+      originPosition + step <= highestOriginPosition &&
+      getTotalLeadSlant({
+        sidewaysLeads,
+        positions,
+        originPosition: originPosition + step,
+      }) < getTotalLeadSlant({ sidewaysLeads, positions, originPosition })
     )
-  )
-    origin++
-  positions[originIndex] = origin
+      originPosition += step
+  }
+  positions[originIndex] = originPosition
 }
 
 /** Solve pin positions and instance origins together. Attachment bounds keep
@@ -345,7 +370,7 @@ function placeSheetAxis({
   for (const pin of pins) {
     let body = bodies.get(pin.componentId)
     if (!body) {
-      body = { originIndex: positions.length, pins: [] }
+      body = { originIndex: positions.length, pins: [], sidewaysLeads: [] }
       bodies.set(pin.componentId, body)
       positions.push(
         Math.round(pin.origin[axis] / KICAD_CONNECTION_GRID_INTERNAL_UNITS),
@@ -366,13 +391,14 @@ function placeSheetAxis({
       constraints.push({ from: originIndex, to: pointIndex, distance: lower })
     if (Number.isFinite(upper))
       constraints.push({ from: pointIndex, to: originIndex, distance: -upper })
-    body.pins.push({
-      pointIndex,
-      lowerOffset: lower,
-      drawnOffset: pin.position[axis] - pin.origin[axis],
-      isSidewaysLead:
-        pin.attachment?.type === "lead" && pin.direction[axis] === 0,
-    })
+    body.pins.push({ pointIndex, lowerOffset: lower, upperOffset: upper })
+    if (pin.attachment?.type === "lead" && pin.direction[axis] === 0)
+      body.sidewaysLeads.push({
+        pointIndex,
+        // The lead is straight when its pin faces the lead's inner end.
+        straightOffset:
+          axis === "x" ? pin.attachment.inner.x : -pin.attachment.inner.y,
+      })
   }
   for (let iteration = 0; iteration < positions.length; iteration++) {
     let changed = false
@@ -385,7 +411,7 @@ function placeSheetAxis({
     }
     if (!changed) {
       for (const body of bodies.values())
-        slideBodyAlongWithLeads({ body, positions })
+        placeOriginAtLeads({ body, positions })
       return {
         coordinates: new Map(
           sorted.map((coordinate, index) => [
