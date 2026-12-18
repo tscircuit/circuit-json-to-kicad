@@ -297,12 +297,14 @@ function placeSheetAxis({
   axis,
   labelSpans,
   separations,
+  minimums,
 }: {
   coordinates: Set<number>
   pins: PinPlacement[]
   axis: "x" | "y"
   labelSpans: [number, number][]
   separations: [number, number][]
+  minimums?: ReadonlyMap<number, number>
 }) {
   const sorted = [...coordinates].sort((a, b) => a - b)
   if (sorted.length === 0) {
@@ -334,6 +336,15 @@ function placeSheetAxis({
     )
   }
   for (const [index, position] of preferred) positions[index] = position
+  if (minimums) {
+    for (const [coordinate, minimum] of minimums) {
+      const index = indices.get(coordinate)!
+      positions[index] = Math.max(
+        positions[index]!,
+        minimum / KICAD_CONNECTION_GRID_INTERNAL_UNITS,
+      )
+    }
+  }
   const origins = new Map<SchematicComponentId, number>()
   const constraints: { from: number; to: number; distance: number }[] = []
   for (let index = 1; index < sorted.length; index++) {
@@ -424,12 +435,63 @@ type ConnectionCoordinates = {
   y: Set<number>
   points: Map<number, Map<number, Point>>
   segments: { from: Point; to: Point }[]
+  /** Pins, labels, junctions, and no-connects. Other points are wire ends. */
+  contacts: Set<Point>
+}
+
+type Wiring = {
+  /** Points have the same root when wires already connect them. */
+  roots: Map<Point, Point>
+  /** Points where wire segments meet that are not contacts. A loose wire end is
+   * not a bend: merging it would remove the visible stub.
+   */
+  bends: Set<Point>
+}
+
+/** KiCad connects wires where their endpoints meet. A wire that ends on the
+ * middle of another wire is only connected to it by a junction dot. Roots
+ * follow endpoints only, so such a junction leaves the two wires with different
+ * roots: fewer bends can merge, but separate nets never do.
+ */
+function getWiring({ segments, contacts }: ConnectionCoordinates): Wiring {
+  const neighbors = new Map<Point, Set<Point>>()
+  for (const { from, to } of segments) {
+    if (!neighbors.has(from)) neighbors.set(from, new Set())
+    if (!neighbors.has(to)) neighbors.set(to, new Set())
+    if (from === to) continue
+    neighbors.get(from)!.add(to)
+    neighbors.get(to)!.add(from)
+  }
+  const roots = new Map<Point, Point>()
+  for (const root of neighbors.keys()) {
+    if (roots.has(root)) continue
+    const pending = [root]
+    for (const point of pending) {
+      if (roots.has(point)) continue
+      roots.set(point, root)
+      pending.push(...neighbors.get(point)!)
+    }
+  }
+  const bends = new Set<Point>()
+  for (const [point, ends] of neighbors)
+    if (ends.size > 1 && !contacts.has(point)) bends.add(point)
+  return { roots, bends }
 }
 
 /** Keep distinct points and point/wire pairs apart on a separating axis.
  * Distant wiring can share a row or column; electrical contacts cannot merge.
+ * Bends in the same wires can merge. Giving each one its own row or column
+ * would push every other part of the sheet aside without keeping nets apart.
  */
-function getConnectionSeparations(coordinates: ConnectionCoordinates) {
+function getConnectionSeparations({
+  coordinates,
+  wiring: { roots, bends },
+  mergeBends,
+}: {
+  coordinates: ConnectionCoordinates
+  wiring: Wiring
+  mergeBends: boolean
+}) {
   const separations = {
     x: new Map<number, number>(),
     y: new Map<number, number>(),
@@ -439,10 +501,14 @@ function getConnectionSeparations(coordinates: ConnectionCoordinates) {
   ])
   for (let index = 0; index < points.length; index++) {
     const point = points[index]!
+    const root = roots.get(point)
+    const isBend = mergeBends && bends.has(point)
     for (const other of points.slice(index + 1)) {
+      if (isBend && bends.has(other) && root === roots.get(other)) continue
       addConnectionSeparation({ point, from: other, to: other, separations })
     }
     for (const segment of coordinates.segments) {
+      if (isBend && root === roots.get(segment.from)) continue
       addConnectionSeparation({ point, ...segment, separations })
     }
   }
@@ -503,17 +569,24 @@ function placeConnectionPoint({
 
 /** Diagonal wires are allowed when their contacts survive grid placement.
  * Check all wires as well, so a changed separation rule cannot silently join
- * separate nets or disconnect a pin, label, endpoint, or junction.
+ * separate nets or disconnect a pin, label, endpoint, or junction. Only a bend
+ * may land on a wire that it was not on before, and only on a wire that it is
+ * already connected to: bends of the same wires can share a row or column.
  */
-function validateConnectionPlacement({
+function getChangedConnectionPoints({
   coordinates,
+  wiring: { roots, bends },
   grid,
 }: {
   coordinates: ConnectionCoordinates
+  wiring: Wiring
   grid: SchematicConnectionGrid
-}): void {
+}): Set<Point> {
+  const changed = new Set<Point>()
   for (const column of coordinates.points.values()) {
     for (const point of column.values()) {
+      const root = roots.get(point)
+      const isBend = bends.has(point)
       const placedPoint = placeConnectionPoint({ point, grid })
       for (const { from, to } of coordinates.segments) {
         const connected = isPointOnSegment({ point, from, to })
@@ -522,15 +595,164 @@ function validateConnectionPlacement({
           from: placeConnectionPoint({ point: from, grid }),
           to: placeConnectionPoint({ point: to, grid }),
         })
-        if (connected !== remainsConnected)
-          throw new GridPlacementError(
-            "Grid placement would change a wire connection. Reroute the wire before exporting.",
-          )
+        const landsOnOwnWire = !connected && isBend && root === roots.get(from)
+        if (connected !== remainsConnected && !landsOnOwnWire) {
+          changed.add(point)
+          changed.add(from)
+          changed.add(to)
+        }
       }
     }
   }
+  return changed
 }
 
+/** The original normal bound is the contact at the source tangent coordinate.
+ * Snapping the tangent can bring a different part of an edge or arc under the
+ * pin. Tighten the normal bound to that contact and solve the sheet again so
+ * the attached wires, labels and other pins move with it.
+ *
+ * Each violation requires at least one more grid step outwards. Bounds only
+ * tighten, and contacts lie on the finite extent of the symbol artwork.
+ */
+function tightenPinBounds({
+  pins,
+  grid,
+  xOrigins,
+  yOrigins,
+}: {
+  pins: PinPlacement[]
+  grid: SchematicConnectionGrid
+  xOrigins: ReadonlyMap<SchematicComponentId, number>
+  yOrigins: ReadonlyMap<SchematicComponentId, number>
+}): boolean {
+  let changed = false
+  for (const pin of pins) {
+    const point = getLocalPinPosition({
+      position: pin.position,
+      grid,
+      origin: {
+        x: xOrigins.get(pin.componentId)!,
+        y: yOrigins.get(pin.componentId)!,
+      },
+    })
+    const length = getPinLength({ pin, point })
+    if (length === undefined || length >= 0) continue
+    const normal = pin.direction.x !== 0 ? "x" : "y"
+    const direction = pin.direction[normal]
+    const contact = point[normal] - direction * length
+    const bounds = pin.bounds[normal]
+    if (direction > 0) bounds.lower = Math.max(bounds.lower, contact)
+    else bounds.upper = Math.min(bounds.upper, contact)
+    changed = true
+  }
+  return changed
+}
+
+/** Neither axis separates a point inside a diagonal's bounding box from
+ * the wire. If grid placement changes a contact, retain the unmerged
+ * spacing only at the point and the two wire ends. The axis solver only
+ * raises coordinates, so these lower bounds restore their positions while
+ * still letting unrelated bends share rows and columns.
+ */
+function placeConnections({
+  coordinates,
+  pins,
+  labelSpans,
+}: {
+  coordinates: ConnectionCoordinates
+  pins: PinPlacement[]
+  labelSpans: Record<"x" | "y", [number, number][]>
+}) {
+  const wiring = getWiring(coordinates)
+  const separations = getConnectionSeparations({
+    coordinates,
+    wiring,
+    mergeBends: true,
+  })
+  const minimums = {
+    x: new Map<number, number>(),
+    y: new Map<number, number>(),
+  }
+  let unmerged: SchematicConnectionGrid | undefined
+  const placeAxis = (
+    axis: "x" | "y",
+    spans: [number, number][],
+    bounds?: ReadonlyMap<number, number>,
+  ) =>
+    placeSheetAxis({
+      coordinates: coordinates[axis],
+      pins,
+      axis,
+      labelSpans: labelSpans[axis],
+      separations: spans,
+      minimums: bounds,
+    })
+
+  while (true) {
+    const x = placeAxis("x", separations.x, minimums.x)
+    const y = placeAxis("y", separations.y, minimums.y)
+    const grid = { x: x.coordinates, y: y.coordinates }
+    if (
+      tightenPinBounds({ pins, grid, xOrigins: x.origins, yOrigins: y.origins })
+    ) {
+      // Both layouts must use the same pin constraints.
+      unmerged = undefined
+      continue
+    }
+    const changed = getChangedConnectionPoints({ coordinates, wiring, grid })
+    if (changed.size === 0) return { x, y, grid }
+    if (wiring.bends.size === 0) break
+
+    if (!unmerged) {
+      const full = getConnectionSeparations({
+        coordinates,
+        wiring,
+        mergeBends: false,
+      })
+      unmerged = {
+        x: placeAxis("x", full.x).coordinates,
+        y: placeAxis("y", full.y).coordinates,
+      }
+    }
+    // Each refinement raises at least one coordinate to its unmerged bound.
+    // If none can move, the conflict exists even with all bends separated.
+    let constrained = false
+    for (const point of changed) {
+      for (const axis of ["x", "y"] as const) {
+        const coordinate = point[axis]
+        const minimum = unmerged[axis].get(coordinate)!
+        if (grid[axis].get(coordinate)! >= minimum) continue
+        minimums[axis].set(coordinate, minimum)
+        constrained = true
+      }
+    }
+    if (!constrained) break
+  }
+  throw new GridPlacementError(
+    "Grid placement would change a wire connection. Reroute the wire before exporting.",
+  )
+}
+
+/** Add the end of a wire segment, reusing the point already at its position. */
+function addWirePoint({
+  coordinates,
+  point,
+}: {
+  coordinates: ConnectionCoordinates
+  point: Point
+}): Point {
+  coordinates.x.add(point.x)
+  coordinates.y.add(point.y)
+  let column = coordinates.points.get(point.x)
+  if (!column) coordinates.points.set(point.x, (column = new Map()))
+  const existing = column.get(point.y)
+  if (existing) return existing
+  column.set(point.y, point)
+  return point
+}
+
+/** Add a pin, label, junction, or no-connect marker. */
 function addConnectionCoordinates({
   coordinates,
   point,
@@ -538,11 +760,7 @@ function addConnectionCoordinates({
   coordinates: ConnectionCoordinates
   point: Point
 }): void {
-  coordinates.x.add(point.x)
-  coordinates.y.add(point.y)
-  let column = coordinates.points.get(point.x)
-  if (!column) coordinates.points.set(point.x, (column = new Map()))
-  column.set(point.y, point)
+  coordinates.contacts.add(addWirePoint({ coordinates, point }))
 }
 
 function fitsSymbolBody({
@@ -643,6 +861,7 @@ export function alignSchematicConnectionsToGrid(
     y: new Set(),
     points: new Map(),
     segments: [],
+    contacts: new Set(),
   }
   const labelSpans: Record<"x" | "y", [number, number][]> = { x: [], y: [] }
   const pinsByComponent = new Map<SchematicComponentId, PinPlacement[]>()
@@ -752,9 +971,10 @@ export function alignSchematicConnectionsToGrid(
         transform: ctx.c2kMatSch!,
         point: edge.to,
       })
-      coordinates.segments.push({ from, to })
-      addConnectionCoordinates({ coordinates, point: from })
-      addConnectionCoordinates({ coordinates, point: to })
+      coordinates.segments.push({
+        from: addWirePoint({ coordinates, point: from }),
+        to: addWirePoint({ coordinates, point: to }),
+      })
     }
     for (const point of trace.junctions)
       addConnectionCoordinates({
@@ -819,23 +1039,11 @@ export function alignSchematicConnectionsToGrid(
         }),
       })
   }
-  const separations = getConnectionSeparations(coordinates)
-  const x = placeSheetAxis({
-    coordinates: coordinates.x,
+  const { x, y, grid } = placeConnections({
+    coordinates,
     pins: pinPlacements,
-    axis: "x",
-    labelSpans: labelSpans.x,
-    separations: separations.x,
+    labelSpans,
   })
-  const y = placeSheetAxis({
-    coordinates: coordinates.y,
-    pins: pinPlacements,
-    axis: "y",
-    labelSpans: labelSpans.y,
-    separations: separations.y,
-  })
-  const grid = { x: x.coordinates, y: y.coordinates }
-  validateConnectionPlacement({ coordinates, grid })
   const origins = new Map(
     [...x.origins].map(([id, xCoordinate]) => {
       const origin = placeOriginAtLeads({
