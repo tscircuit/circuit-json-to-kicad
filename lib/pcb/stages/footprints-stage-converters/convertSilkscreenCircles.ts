@@ -34,11 +34,11 @@ export function convertSilkscreenCircles(
       end: { x: relativeCenter.x + circle.radius, y: relativeCenter.y },
       layer: kicadLayer,
       stroke: new Stroke(),
-      fill: false,
+      fill: circle.is_filled ?? false,
     })
 
     if (fpCircle.stroke) {
-      fpCircle.stroke.width = circle.stroke_width || 0.05
+      fpCircle.stroke.width = circle.stroke_width ?? 0.05
       fpCircle.stroke.type = "default"
     }
 
