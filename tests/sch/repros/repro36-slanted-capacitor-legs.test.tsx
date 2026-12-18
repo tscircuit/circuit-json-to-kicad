@@ -5,7 +5,7 @@ import { stackCircuitJsonKicadPngs } from "../../fixtures/stackCircuitJsonKicadP
 import { takeCircuitJsonSnapshot } from "../../fixtures/take-circuit-json-snapshot"
 import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
-test("repro36: a wire crossing above two capacitors slants their legs", async () => {
+test("repro36: a wire crossing above two capacitors keeps their legs straight", async () => {
   const circuit = new Circuit()
   circuit.pcbDisabled = true
   circuit.add(
@@ -62,10 +62,9 @@ test("repro36: a wire crossing above two capacitors slants their legs", async ()
       .map((pin) => pin.at!.x)
   })
 
-  // BUG: the legs end 1.27 mm to the right of the capacitor they belong to.
   expect(legOffsets).toEqual([
-    [1.27, 1.27],
-    [1.27, 1.27],
+    [0, 0],
+    [0, 0],
   ])
 
   const kicadSnapshot = await takeKicadSnapshot({

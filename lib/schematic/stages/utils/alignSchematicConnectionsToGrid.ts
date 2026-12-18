@@ -763,6 +763,79 @@ function addConnectionCoordinates({
   coordinates.contacts.add(addWirePoint({ coordinates, point }))
 }
 
+function fitsSymbolBody({
+  pin,
+  grid,
+  origin,
+}: {
+  pin: PinPlacement
+  grid: SchematicConnectionGrid
+  origin: Point
+}): boolean {
+  const point = getLocalPinPosition({ position: pin.position, grid, origin })
+  for (const axis of ["x", "y"] as const) {
+    const { lower, upper } = pin.bounds[axis]
+    if (point[axis] < lower || point[axis] > upper) return false
+  }
+  const length = getPinLength({ pin, point })
+  return length === undefined || length >= 0
+}
+
+function getTotalLeadSlant({
+  targets,
+  position,
+}: {
+  targets: number[]
+  position: number
+}): number {
+  return targets.reduce(
+    (total, target) => total + Math.abs(position - target),
+    0,
+  )
+}
+
+/** Move the body after both axes have settled. A step towards straighter
+ * leads must keep every pin on its actual edge or curve. The grid stays fixed.
+ */
+function placeOriginAtLeads({
+  origin,
+  pins,
+  grid,
+}: {
+  origin: Point
+  pins: PinPlacement[]
+  grid: SchematicConnectionGrid
+}): Point {
+  for (const axis of ["x", "y"] as const) {
+    const targets: number[] = []
+    for (const { attachment, direction, position } of pins) {
+      if (attachment?.type !== "lead" || direction[axis] !== 0) continue
+      // A lead is straight when the pin faces its inner end. The local
+      // Y axis of a library symbol points up, and the sheet's points down.
+      const offset = axis === "x" ? attachment.inner.x : -attachment.inner.y
+      targets.push(grid[axis].get(position[axis])! - offset)
+    }
+    if (targets.length === 0) continue
+    // Total slant is convex along each axis. Stop at the first minimum
+    // or the last position where all the other pins can still attach.
+    let slant = getTotalLeadSlant({ targets, position: origin[axis] })
+    for (const direction of [1, -1]) {
+      const step = direction * KICAD_CONNECTION_GRID_INTERNAL_UNITS
+      while (true) {
+        const position = origin[axis] + step
+        const nextSlant = getTotalLeadSlant({ targets, position })
+        if (nextSlant >= slant) break
+        const next = { ...origin, [axis]: position }
+        if (!pins.every((pin) => fitsSymbolBody({ pin, grid, origin: next })))
+          break
+        origin = next
+        slant = nextSlant
+      }
+    }
+  }
+  return origin
+}
+
 /** Align electrical contacts to KiCad's 1.27 mm connection grid while keeping
  * symbol bodies and connectivity intact. Pin stems can change length; wires
  * and labels move with their connection points.
@@ -791,7 +864,7 @@ export function alignSchematicConnectionsToGrid(
     contacts: new Set(),
   }
   const labelSpans: Record<"x" | "y", [number, number][]> = { x: [], y: [] }
-  const pinPlacements: PinPlacement[] = []
+  const pinsByComponent = new Map<SchematicComponentId, PinPlacement[]>()
   for (const { component, symbol } of components) {
     const origin = transformSourcePointToInternalUnits({
       transform: ctx.c2kMatSch!,
@@ -885,8 +958,9 @@ export function alignSchematicConnectionsToGrid(
         }
       }
     }
-    pinPlacements.push(...symbolPins)
+    pinsByComponent.set(component.schematic_component_id, symbolPins)
   }
+  const pinPlacements = [...pinsByComponent.values()].flat()
   for (const trace of ctx.db.schematic_trace.list()) {
     for (const edge of trace.edges) {
       const from = transformSourcePointToInternalUnits({
@@ -971,13 +1045,20 @@ export function alignSchematicConnectionsToGrid(
     labelSpans,
   })
   const origins = new Map(
-    [...x.origins].map(([id, xCoordinate]) => [
-      id,
-      {
-        x: fromSchematicInternalUnits(xCoordinate),
-        y: fromSchematicInternalUnits(y.origins.get(id)!),
-      },
-    ]),
+    [...x.origins].map(([id, xCoordinate]) => {
+      const origin = placeOriginAtLeads({
+        origin: { x: xCoordinate, y: y.origins.get(id)! },
+        pins: pinsByComponent.get(id)!,
+        grid,
+      })
+      return [
+        id,
+        {
+          x: fromSchematicInternalUnits(origin.x),
+          y: fromSchematicInternalUnits(origin.y),
+        },
+      ] as const
+    }),
   )
   const lengths = new Map<SymbolPin, number>()
   for (const placement of pinPlacements) {
