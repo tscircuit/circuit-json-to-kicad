@@ -244,8 +244,15 @@ export class AddViasStage extends ConverterStage<CircuitJson, KicadPcb> {
     const viaSize = via.outer_diameter ?? DEFAULT_VIA_OUTER_DIAMETER
     const viaDrill = via.hole_diameter ?? DEFAULT_VIA_HOLE_DIAMETER
 
-    // Create a via with deterministic UUID
-    const viaData = `via:${transformedPos.x},${transformedPos.y}:${viaSize}:${viaDrill}:${via.net?.id ?? 0}`
+    // Create a via with deterministic UUID (include non-default layer span so stacked blind/buried vias stay unique)
+    const isDefaultThroughSpan =
+      viaLayers.length === 2 &&
+      viaLayers[0] === "F.Cu" &&
+      viaLayers[1] === "B.Cu"
+    const layerSpanSuffix = isDefaultThroughSpan
+      ? ""
+      : `:${viaLayers.join(",")}`
+    const viaData = `via:${transformedPos.x},${transformedPos.y}:${viaSize}:${viaDrill}:${via.net?.id ?? 0}${layerSpanSuffix}`
     const kicadVia = new Via({
       at: [transformedPos.x, transformedPos.y],
       size: viaSize,
