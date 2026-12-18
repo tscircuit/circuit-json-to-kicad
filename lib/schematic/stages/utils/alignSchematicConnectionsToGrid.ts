@@ -227,6 +227,65 @@ type PinPlacement = {
   bounds: Record<"x" | "y", AxisPoint>
 }
 
+function getLocalPinPosition({
+  position,
+  grid,
+  origin,
+}: {
+  position: Point
+  grid: SchematicConnectionGrid
+  origin: Point
+}): Point {
+  return applyToPoint(compose(scale(1, -1), translate(-origin.x, -origin.y)), {
+    x: grid.x.get(position.x)!,
+    y: grid.y.get(position.y)!,
+  })
+}
+
+/** Signed distance from a pin to its body along the pin's axis, in KiCad
+ * internal units. On curves and sloping edges the contact depends on both
+ * coordinates. Drawn leads follow the pin instead of using a stem length.
+ */
+function getPinLength({
+  pin: { attachment, direction },
+  point,
+}: {
+  pin: PinPlacement
+  point: Point
+}): number | undefined {
+  if (!attachment || attachment.type === "lead") return undefined
+  const normal = direction.x !== 0 ? "x" : "y"
+  const tangent = normal === "x" ? "y" : "x"
+  let contact: number
+  if (attachment.type === "edge") {
+    const fraction =
+      (point[tangent] - attachment.from[tangent]) /
+      (attachment.to[tangent] - attachment.from[tangent])
+    contact =
+      attachment.from[normal] +
+      fraction * (attachment.to[normal] - attachment.from[normal])
+  } else {
+    contact =
+      attachment.center[normal] +
+      (attachment.type === "arc" ? attachment.normalSign : direction[normal]) *
+        // Tangent bounds keep this on the circle. At exact tangency,
+        // floating-point subtraction can leave a tiny negative radicand.
+        Math.sqrt(
+          Math.max(
+            0,
+            attachment.radius ** 2 -
+              (point[tangent] - attachment.center[tangent]) ** 2,
+          ),
+        )
+  }
+  const length = Math.round((point[normal] - contact) * direction[normal])
+  if (!Number.isFinite(length))
+    throw new GridPlacementError(
+      "Cannot calculate the pin's contact with its symbol body.",
+    )
+  return length
+}
+
 /** Solve pin positions and instance origins together. Attachment bounds keep
  * pins outside the unchanged bodies and on their edges. Separation constraints
  * keep distinct contacts apart without requiring a different row for every
@@ -548,6 +607,48 @@ function getChangedConnectionPoints({
   return changed
 }
 
+/** The original normal bound is the contact at the source tangent coordinate.
+ * Snapping the tangent can bring a different part of an edge or arc under the
+ * pin. Tighten the normal bound to that contact and solve the sheet again so
+ * the attached wires, labels and other pins move with it.
+ *
+ * Each violation requires at least one more grid step outwards. Bounds only
+ * tighten, and contacts lie on the finite extent of the symbol artwork.
+ */
+function tightenPinBounds({
+  pins,
+  grid,
+  xOrigins,
+  yOrigins,
+}: {
+  pins: PinPlacement[]
+  grid: SchematicConnectionGrid
+  xOrigins: ReadonlyMap<SchematicComponentId, number>
+  yOrigins: ReadonlyMap<SchematicComponentId, number>
+}): boolean {
+  let changed = false
+  for (const pin of pins) {
+    const point = getLocalPinPosition({
+      position: pin.position,
+      grid,
+      origin: {
+        x: xOrigins.get(pin.componentId)!,
+        y: yOrigins.get(pin.componentId)!,
+      },
+    })
+    const length = getPinLength({ pin, point })
+    if (length === undefined || length >= 0) continue
+    const normal = pin.direction.x !== 0 ? "x" : "y"
+    const direction = pin.direction[normal]
+    const contact = point[normal] - direction * length
+    const bounds = pin.bounds[normal]
+    if (direction > 0) bounds.lower = Math.max(bounds.lower, contact)
+    else bounds.upper = Math.min(bounds.upper, contact)
+    changed = true
+  }
+  return changed
+}
+
 /** Neither axis separates a point inside a diagonal's bounding box from
  * the wire. If grid placement changes a contact, retain the unmerged
  * spacing only at the point and the two wire ends. The axis solver only
@@ -592,6 +693,13 @@ function placeConnections({
     const x = placeAxis("x", separations.x, minimums.x)
     const y = placeAxis("y", separations.y, minimums.y)
     const grid = { x: x.coordinates, y: y.coordinates }
+    if (
+      tightenPinBounds({ pins, grid, xOrigins: x.origins, yOrigins: y.origins })
+    ) {
+      // Both layouts must use the same pin constraints.
+      unmerged = undefined
+      continue
+    }
     const changed = getChangedConnectionPoints({ coordinates, wiring, grid })
     if (changed.size === 0) return { x, y, grid }
     if (wiring.bends.size === 0) break
@@ -871,54 +979,22 @@ export function alignSchematicConnectionsToGrid(
       },
     ]),
   )
-  for (const pin of pinPlacements) {
-    const origin = origins.get(pin.componentId)!
-    pin.local = applyToPoint(
-      compose(
-        scale(1, -1),
-        translate(
-          -toSchematicInternalUnits(origin.x),
-          -toSchematicInternalUnits(origin.y),
-        ),
-      ),
-      { x: grid.x.get(pin.position.x)!, y: grid.y.get(pin.position.y)! },
-    )
-  }
   const lengths = new Map<SymbolPin, number>()
-  for (const { pin, local: point, direction, attachment } of pinPlacements) {
-    if (!attachment || attachment.type === "lead") continue
-    const normal = direction.x !== 0 ? "x" : "y"
-    const tangent = normal === "x" ? "y" : "x"
-    let contact: number
-    if (attachment.type === "edge") {
-      const fraction =
-        (point[tangent] - attachment.from[tangent]) /
-        (attachment.to[tangent] - attachment.from[tangent])
-      contact =
-        attachment.from[normal] +
-        fraction * (attachment.to[normal] - attachment.from[normal])
-    } else {
-      contact =
-        attachment.center[normal] +
-        (attachment.type === "arc"
-          ? attachment.normalSign
-          : direction[normal]) *
-          // Tangent bounds keep this on the circle. At exact tangency,
-          // floating-point subtraction can leave a tiny negative radicand.
-          Math.sqrt(
-            Math.max(
-              0,
-              attachment.radius ** 2 -
-                (point[tangent] - attachment.center[tangent]) ** 2,
-            ),
-          )
-    }
-    const length = Math.round((point[normal] - contact) * direction[normal])
-    if (!Number.isFinite(length) || length < 0)
+  for (const placement of pinPlacements) {
+    placement.local = getLocalPinPosition({
+      position: placement.position,
+      grid,
+      origin: toSchematicPointInternalUnits(
+        origins.get(placement.componentId)!,
+      ),
+    })
+    const length = getPinLength({ pin: placement, point: placement.local })
+    if (length === undefined) continue
+    if (length < 0)
       throw new GridPlacementError(
         "Grid placement would move a pin inside its symbol body.",
       )
-    lengths.set(pin, fromSchematicInternalUnits(length))
+    lengths.set(placement.pin, fromSchematicInternalUnits(length))
   }
   // Commit the placement only after all connection and attachment checks pass.
   for (const { pin, local: point, attachment } of pinPlacements) {
