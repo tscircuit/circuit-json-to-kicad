@@ -7,7 +7,7 @@ import { takeKicadSnapshot } from "../../fixtures/take-kicad-snapshot"
 
 const groundPins = Array.from({ length: 32 }, (_, index) => index + 1)
 
-test("repro35: the ground wires of a chip push the pins of unconnected parts", async () => {
+test("repro35: the ground wires of a chip do not push the pins of unconnected parts", async () => {
   const circuit = new Circuit()
   circuit.pcbDisabled = true
   circuit.add(
@@ -69,17 +69,16 @@ test("repro35: the ground wires of a chip push the pins of unconnected parts", a
       .map((pin) => pin.at!.y)
   }
 
-  // BUG: R1 is not connected to U1, but its pins are 8.89 mm below its body.
-  expect(getPinHeights("R1")).toEqual([-8.89, -8.89])
+  // R1 is not connected to U1, so its pins stay level with its body.
+  expect(getPinHeights("R1")).toEqual([0, 0])
 
-  // BUG: U2's pins are 3 mm apart in tscircuit. In KiCad there is a hole after
-  // pin 4, and pins 5 to 10 are squashed. U2 is not connected to U1.
+  // U2's pins are 3 mm apart in tscircuit: two or three steps on KiCad's grid.
   const u2Pins = getPinHeights("U2")
   const pinGaps = u2Pins
     .slice(1)
     .map((height, index) => Number((u2Pins[index]! - height).toFixed(2)))
   expect(pinGaps).toEqual([
-    3.81, 2.54, 2.54, 12.7, 1.27, 1.27, 1.27, 1.27, 1.27,
+    3.81, 2.54, 2.54, 3.81, 2.54, 3.81, 2.54, 2.54, 3.81,
   ])
 
   const kicadSnapshot = await takeKicadSnapshot({
