@@ -180,9 +180,59 @@ export class AddSchematicGraphicsStage extends ConverterStage<
 
     if (schematicRects.length > 0) {
       const rectangles = kicadSch.rectangles || []
+      const polylines = kicadSch.polylines || []
+      let addedPolyline = false
       for (const rect of schematicRects) {
         const halfWidth = rect.width / 2
         const halfHeight = rect.height / 2
+
+        const stroke = new Stroke()
+        stroke.width =
+          (rect.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
+        stroke.type = rect.is_dashed ? "dash" : "default"
+        stroke.color = parseColor(rect.color) ?? DEFAULT_SECTION_LINE_COLOR
+
+        const fillColor = rect.fill_color
+          ? parseColor(rect.fill_color)
+          : undefined
+        const fillType = rect.is_filled
+          ? fillColor
+            ? "color"
+            : "background"
+          : "none"
+
+        const rotation = rect.rotation ?? 0
+        if (rotation % 360 !== 0) {
+          const rotationRadians = (rotation * Math.PI) / 180
+          const cos = Math.cos(rotationRadians)
+          const sin = Math.sin(rotationRadians)
+          const corners = [
+            { x: -halfWidth, y: -halfHeight },
+            { x: halfWidth, y: -halfHeight },
+            { x: halfWidth, y: halfHeight },
+            { x: -halfWidth, y: halfHeight },
+          ].map((corner) =>
+            applyToPoint(this.ctx.c2kMatSch!, {
+              x: rect.center.x + corner.x * cos - corner.y * sin,
+              y: rect.center.y + corner.x * sin + corner.y * cos,
+            }),
+          )
+
+          polylines.push(
+            new Polyline({
+              points: new Pts(
+                [...corners, corners[0]!].map(
+                  (point) => new Xy(point.x, point.y),
+                ),
+              ),
+              stroke,
+              uuid: crypto.randomUUID(),
+            }),
+          )
+          addedPolyline = true
+          continue
+        }
+
         const firstCorner = applyToPoint(this.ctx.c2kMatSch, {
           x: rect.center.x - halfWidth,
           y: rect.center.y - halfHeight,
@@ -192,21 +242,8 @@ export class AddSchematicGraphicsStage extends ConverterStage<
           y: rect.center.y + halfHeight,
         })
 
-        const stroke = new Stroke()
-        stroke.width =
-          (rect.stroke_width ?? 0) * (this.ctx.kicadSchematicScaleFactor ?? 1)
-        stroke.type = rect.is_dashed ? "dash" : "default"
-        stroke.color = parseColor(rect.color) ?? DEFAULT_SECTION_LINE_COLOR
-
         const fill = new SymbolRectangleFill()
-        const fillColor = rect.fill_color
-          ? parseColor(rect.fill_color)
-          : undefined
-        fill.type = rect.is_filled
-          ? fillColor
-            ? "color"
-            : "background"
-          : "none"
+        fill.type = fillType
         if (fillColor) fill.color = fillColor
 
         rectangles.push(
@@ -226,6 +263,9 @@ export class AddSchematicGraphicsStage extends ConverterStage<
         )
       }
       kicadSch.rectangles = rectangles
+      if (addedPolyline) {
+        kicadSch.polylines = polylines
+      }
     }
 
     if (schematicTexts.length > 0) {
@@ -271,9 +311,13 @@ export class AddSchematicGraphicsStage extends ConverterStage<
           justify: justify ? new TextEffectsJustify(justify) : undefined,
         })
 
+        // Circuit JSON text rotations are clockwise-positive; KiCad uses the
+        // opposite convention (matching createInlineTraceLabel).
+        const rotation = ((-(text.rotation ?? 0) % 360) + 360) % 360
+
         const schematicText = new SchematicText({
           value: text.text || "",
-          at: [position.x, position.y, text.rotation || 0],
+          at: [position.x, position.y, rotation],
           excludeFromSim: false,
           effects,
           uuid: new Uuid(crypto.randomUUID()),
