@@ -16,6 +16,8 @@ import { GenerateLibraryTablesStage } from "./stages/GenerateLibraryTablesStage"
 interface CircuitJsonToKicadLibraryOptions {
   libraryName?: string
   footprintLibraryName?: string
+  schematicScaleFactor?: number
+  customSymbolPinLength?: number
 }
 
 // Re-export types for backwards compatibility
@@ -42,6 +44,8 @@ export class CircuitJsonToKicadLibraryConverter {
       circuitJson,
       libraryName: options.libraryName ?? "tscircuit",
       fpLibraryName: options.footprintLibraryName ?? "tscircuit",
+      kicadSchematicScaleFactor: options.schematicScaleFactor,
+      customSymbolPinLength: options.customSymbolPinLength,
     }
 
     this.pipeline = [
