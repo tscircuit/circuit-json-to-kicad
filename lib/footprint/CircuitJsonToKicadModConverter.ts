@@ -1,8 +1,11 @@
+import { cju } from "@tscircuit/circuit-json-util"
 import type { CircuitJson } from "circuit-json"
-import type { FootprintEntry } from "../types"
+import { parseKicadMod } from "kicadts"
 import { CircuitJsonToKicadLibraryConverter } from "../kicad-library/CircuitJsonToKicadLibraryConverter"
+import type { FootprintEntry } from "../types"
+import { normalizeCircuitJsonForKicadMod } from "./normalizeCircuitJsonForKicadMod"
 
-interface CircuitJsonToKicadModOptions {
+export interface CircuitJsonToKicadModOptions {
   libraryName?: string
   footprintLibraryName?: string
   footprintName?: string
@@ -11,14 +14,21 @@ interface CircuitJsonToKicadModOptions {
 export class CircuitJsonToKicadModConverter {
   private readonly libraryConverter: CircuitJsonToKicadLibraryConverter
   private readonly footprintName?: string
+  private readonly isSingleComponentInput: boolean
 
   constructor(
     circuitJson: CircuitJson,
     options: CircuitJsonToKicadModOptions = {},
   ) {
     this.footprintName = options.footprintName
-    this.libraryConverter = new CircuitJsonToKicadLibraryConverter(
+    const elements = Array.isArray(circuitJson) ? circuitJson : []
+    this.isSingleComponentInput = cju(elements).pcb_component.list().length <= 1
+    const normalizedCircuitJson = normalizeCircuitJsonForKicadMod({
       circuitJson,
+      footprintName: options.footprintName,
+    })
+    this.libraryConverter = new CircuitJsonToKicadLibraryConverter(
+      normalizedCircuitJson,
       {
         libraryName: options.libraryName,
         footprintLibraryName: options.footprintLibraryName,
@@ -45,13 +55,32 @@ export class CircuitJsonToKicadModConverter {
   getOutput(): FootprintEntry {
     const footprints = this.libraryConverter.getFootprints()
 
+    if (footprints.length === 0) {
+      throw new Error("No footprints were generated from Circuit JSON.")
+    }
+
     if (this.footprintName) {
+      const bareRequestedName =
+        this.footprintName.split(":").pop()?.trim() || this.footprintName
       const matchingFootprint = footprints.find(
-        (footprint) => footprint.footprintName === this.footprintName,
+        (footprint) =>
+          footprint.footprintName === this.footprintName ||
+          footprint.footprintName === bareRequestedName,
       )
 
       if (matchingFootprint) {
         return matchingFootprint
+      }
+
+      if (this.isSingleComponentInput && footprints.length === 1) {
+        const singleFootprint = footprints[0]!
+        const parsedFootprint = parseKicadMod(singleFootprint.kicadModString)
+        parsedFootprint.libraryLink = bareRequestedName
+        return {
+          ...singleFootprint,
+          footprintName: bareRequestedName,
+          kicadModString: parsedFootprint.getString(),
+        }
       }
 
       throw new Error(
