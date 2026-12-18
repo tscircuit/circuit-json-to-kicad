@@ -58,7 +58,7 @@ export class AddKeepoutsStage extends ConverterStage<CircuitJson, KicadPcb> {
         layers: kicadLayers,
         uuid: generateDeterministicUuid(`keepout:${keepout.pcb_keepout_id}`),
         keepout: new ZoneKeepout({
-          tracks: "not_allowed",
+          tracks: keepout.allow_traces ? "allowed" : "not_allowed",
           vias: "not_allowed",
           pads: placementRule,
           copperpour: "not_allowed",
