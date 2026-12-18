@@ -227,77 +227,63 @@ type PinPlacement = {
   bounds: Record<"x" | "y", AxisPoint>
 }
 
-type BodyPin = { pointIndex: number; lowerOffset: number; upperOffset: number }
-
-/** A lead across the axis is straight when its pin is `straightOffset` from
- * the instance origin.
- */
-type SidewaysLead = { pointIndex: number; straightOffset: number }
-
-type BodyPlacement = {
-  originIndex: number
-  pins: BodyPin[]
-  sidewaysLeads: SidewaysLead[]
+function getLocalPinPosition({
+  position,
+  grid,
+  origin,
+}: {
+  position: Point
+  grid: SchematicConnectionGrid
+  origin: Point
+}): Point {
+  return applyToPoint(compose(scale(1, -1), translate(-origin.x, -origin.y)), {
+    x: grid.x.get(position.x)!,
+    y: grid.y.get(position.y)!,
+  })
 }
 
-/** The summed sideways distance of each lead's pin from where its lead is
- * straight, with the instance origin at `originPosition` grid steps.
+/** Signed distance from a pin to its body along the pin's axis, in KiCad
+ * internal units. On curves and sloping edges the contact depends on both
+ * coordinates. Drawn leads follow the pin instead of using a stem length.
  */
-function getTotalLeadSlant({
-  sidewaysLeads,
-  positions,
-  originPosition,
+function getPinLength({
+  pin: { attachment, direction },
+  point,
 }: {
-  sidewaysLeads: SidewaysLead[]
-  positions: number[]
-  originPosition: number
-}): number {
-  return sidewaysLeads.reduce(
-    (total, { pointIndex, straightOffset }) =>
-      total +
-      Math.abs(
-        (positions[pointIndex]! - originPosition) *
-          KICAD_CONNECTION_GRID_INTERNAL_UNITS -
-          straightOffset,
-      ),
-    0,
-  )
-}
-
-/** A lead is drawn slanted when its pin is pushed sideways and the body stays.
- * Move the body to where its leads slant least in total, as far as the bounds
- * of its other pins allow. Pins, wires, and labels keep their final positions.
- */
-function placeOriginAtLeads({
-  body: { originIndex, pins, sidewaysLeads },
-  positions,
-}: {
-  body: BodyPlacement
-  positions: number[]
-}): void {
-  if (sidewaysLeads.length === 0) return
-  const lowestOriginPosition = Math.max(
-    ...pins.map((pin) => positions[pin.pointIndex]! - pin.upperOffset),
-  )
-  const highestOriginPosition = Math.min(
-    ...pins.map((pin) => positions[pin.pointIndex]! - pin.lowerOffset),
-  )
-  // The total slant is convex in the origin position: walk downhill to its
-  // minimum.
-  let originPosition = positions[originIndex]!
-  for (const step of [1, -1]) {
-    while (
-      originPosition + step >= lowestOriginPosition &&
-      originPosition + step <= highestOriginPosition &&
-      getTotalLeadSlant({
-        sidewaysLeads,
-        positions,
-        originPosition: originPosition + step,
-      }) < getTotalLeadSlant({ sidewaysLeads, positions, originPosition })
-    )
-      originPosition += step
+  pin: PinPlacement
+  point: Point
+}): number | undefined {
+  if (!attachment || attachment.type === "lead") return undefined
+  const normal = direction.x !== 0 ? "x" : "y"
+  const tangent = normal === "x" ? "y" : "x"
+  let contact: number
+  if (attachment.type === "edge") {
+    const fraction =
+      (point[tangent] - attachment.from[tangent]) /
+      (attachment.to[tangent] - attachment.from[tangent])
+    contact =
+      attachment.from[normal] +
+      fraction * (attachment.to[normal] - attachment.from[normal])
+  } else {
+    contact =
+      attachment.center[normal] +
+      (attachment.type === "arc" ? attachment.normalSign : direction[normal]) *
+        // Tangent bounds keep this on the circle. At exact tangency,
+        // floating-point subtraction can leave a tiny negative radicand.
+        Math.sqrt(
+          Math.max(
+            0,
+            attachment.radius ** 2 -
+              (point[tangent] - attachment.center[tangent]) ** 2,
+          ),
+        )
   }
-  positions[originIndex] = originPosition
+  const length = Math.round((point[normal] - contact) * direction[normal])
+  if (!Number.isFinite(length))
+    throw new GridPlacementError(
+      "Cannot calculate the pin's contact with its symbol body.",
+    )
+  return length
 }
 
 /** Solve pin positions and instance origins together. Attachment bounds keep
@@ -348,7 +334,7 @@ function placeSheetAxis({
     )
   }
   for (const [index, position] of preferred) positions[index] = position
-  const bodies = new Map<SchematicComponentId, BodyPlacement>()
+  const origins = new Map<SchematicComponentId, number>()
   const constraints: { from: number; to: number; distance: number }[] = []
   for (let index = 1; index < sorted.length; index++) {
     constraints.push({ from: index - 1, to: index, distance: 0 })
@@ -368,15 +354,14 @@ function placeSheetAxis({
     })
   }
   for (const pin of pins) {
-    let body = bodies.get(pin.componentId)
-    if (!body) {
-      body = { originIndex: positions.length, pins: [], sidewaysLeads: [] }
-      bodies.set(pin.componentId, body)
+    let originIndex = origins.get(pin.componentId)
+    if (originIndex === undefined) {
+      originIndex = positions.length
+      origins.set(pin.componentId, originIndex)
       positions.push(
         Math.round(pin.origin[axis] / KICAD_CONNECTION_GRID_INTERNAL_UNITS),
       )
     }
-    const { originIndex } = body
     const pointIndex = indices.get(pin.position[axis])!
     const bounds = pin.bounds[axis]
     const lower = Math.ceil(
@@ -391,14 +376,6 @@ function placeSheetAxis({
       constraints.push({ from: originIndex, to: pointIndex, distance: lower })
     if (Number.isFinite(upper))
       constraints.push({ from: pointIndex, to: originIndex, distance: -upper })
-    body.pins.push({ pointIndex, lowerOffset: lower, upperOffset: upper })
-    if (pin.attachment?.type === "lead" && pin.direction[axis] === 0)
-      body.sidewaysLeads.push({
-        pointIndex,
-        // The lead is straight when its pin faces the lead's inner end.
-        straightOffset:
-          axis === "x" ? pin.attachment.inner.x : -pin.attachment.inner.y,
-      })
   }
   for (let iteration = 0; iteration < positions.length; iteration++) {
     let changed = false
@@ -409,9 +386,7 @@ function placeSheetAxis({
         changed = true
       }
     }
-    if (!changed) {
-      for (const body of bodies.values())
-        placeOriginAtLeads({ body, positions })
+    if (!changed)
       return {
         coordinates: new Map(
           sorted.map((coordinate, index) => [
@@ -420,13 +395,12 @@ function placeSheetAxis({
           ]),
         ),
         origins: new Map(
-          [...bodies].map(([id, { originIndex }]) => [
+          [...origins].map(([id, index]) => [
             id,
-            positions[originIndex]! * KICAD_CONNECTION_GRID_INTERNAL_UNITS,
+            positions[index]! * KICAD_CONNECTION_GRID_INTERNAL_UNITS,
           ]),
         ),
       }
-    }
   }
   throw new GridPlacementError(
     "Cannot fit schematic connections on KiCad's 1.27 mm grid without changing symbol bodies or rerouting wires.",
@@ -571,6 +545,79 @@ function addConnectionCoordinates({
   column.set(point.y, point)
 }
 
+function fitsSymbolBody({
+  pin,
+  grid,
+  origin,
+}: {
+  pin: PinPlacement
+  grid: SchematicConnectionGrid
+  origin: Point
+}): boolean {
+  const point = getLocalPinPosition({ position: pin.position, grid, origin })
+  for (const axis of ["x", "y"] as const) {
+    const { lower, upper } = pin.bounds[axis]
+    if (point[axis] < lower || point[axis] > upper) return false
+  }
+  const length = getPinLength({ pin, point })
+  return length === undefined || length >= 0
+}
+
+function getTotalLeadSlant({
+  targets,
+  position,
+}: {
+  targets: number[]
+  position: number
+}): number {
+  return targets.reduce(
+    (total, target) => total + Math.abs(position - target),
+    0,
+  )
+}
+
+/** Move the body after both axes have settled. A step towards straighter
+ * leads must keep every pin on its actual edge or curve. The grid stays fixed.
+ */
+function placeOriginAtLeads({
+  origin,
+  pins,
+  grid,
+}: {
+  origin: Point
+  pins: PinPlacement[]
+  grid: SchematicConnectionGrid
+}): Point {
+  for (const axis of ["x", "y"] as const) {
+    const targets: number[] = []
+    for (const { attachment, direction, position } of pins) {
+      if (attachment?.type !== "lead" || direction[axis] !== 0) continue
+      // A lead is straight when the pin faces its inner end. The local
+      // Y axis of a library symbol points up, and the sheet's points down.
+      const offset = axis === "x" ? attachment.inner.x : -attachment.inner.y
+      targets.push(grid[axis].get(position[axis])! - offset)
+    }
+    if (targets.length === 0) continue
+    // Total slant is convex along each axis. Stop at the first minimum
+    // or the last position where all the other pins can still attach.
+    let slant = getTotalLeadSlant({ targets, position: origin[axis] })
+    for (const direction of [1, -1]) {
+      const step = direction * KICAD_CONNECTION_GRID_INTERNAL_UNITS
+      while (true) {
+        const position = origin[axis] + step
+        const nextSlant = getTotalLeadSlant({ targets, position })
+        if (nextSlant >= slant) break
+        const next = { ...origin, [axis]: position }
+        if (!pins.every((pin) => fitsSymbolBody({ pin, grid, origin: next })))
+          break
+        origin = next
+        slant = nextSlant
+      }
+    }
+  }
+  return origin
+}
+
 /** Align electrical contacts to KiCad's 1.27 mm connection grid while keeping
  * symbol bodies and connectivity intact. Pin stems can change length; wires
  * and labels move with their connection points.
@@ -598,7 +645,7 @@ export function alignSchematicConnectionsToGrid(
     segments: [],
   }
   const labelSpans: Record<"x" | "y", [number, number][]> = { x: [], y: [] }
-  const pinPlacements: PinPlacement[] = []
+  const pinsByComponent = new Map<SchematicComponentId, PinPlacement[]>()
   for (const { component, symbol } of components) {
     const origin = transformSourcePointToInternalUnits({
       transform: ctx.c2kMatSch!,
@@ -692,8 +739,9 @@ export function alignSchematicConnectionsToGrid(
         }
       }
     }
-    pinPlacements.push(...symbolPins)
+    pinsByComponent.set(component.schematic_component_id, symbolPins)
   }
+  const pinPlacements = [...pinsByComponent.values()].flat()
   for (const trace of ctx.db.schematic_trace.list()) {
     for (const edge of trace.edges) {
       const from = transformSourcePointToInternalUnits({
@@ -789,62 +837,37 @@ export function alignSchematicConnectionsToGrid(
   const grid = { x: x.coordinates, y: y.coordinates }
   validateConnectionPlacement({ coordinates, grid })
   const origins = new Map(
-    [...x.origins].map(([id, xCoordinate]) => [
-      id,
-      {
-        x: fromSchematicInternalUnits(xCoordinate),
-        y: fromSchematicInternalUnits(y.origins.get(id)!),
-      },
-    ]),
+    [...x.origins].map(([id, xCoordinate]) => {
+      const origin = placeOriginAtLeads({
+        origin: { x: xCoordinate, y: y.origins.get(id)! },
+        pins: pinsByComponent.get(id)!,
+        grid,
+      })
+      return [
+        id,
+        {
+          x: fromSchematicInternalUnits(origin.x),
+          y: fromSchematicInternalUnits(origin.y),
+        },
+      ] as const
+    }),
   )
-  for (const pin of pinPlacements) {
-    const origin = origins.get(pin.componentId)!
-    pin.local = applyToPoint(
-      compose(
-        scale(1, -1),
-        translate(
-          -toSchematicInternalUnits(origin.x),
-          -toSchematicInternalUnits(origin.y),
-        ),
-      ),
-      { x: grid.x.get(pin.position.x)!, y: grid.y.get(pin.position.y)! },
-    )
-  }
   const lengths = new Map<SymbolPin, number>()
-  for (const { pin, local: point, direction, attachment } of pinPlacements) {
-    if (!attachment || attachment.type === "lead") continue
-    const normal = direction.x !== 0 ? "x" : "y"
-    const tangent = normal === "x" ? "y" : "x"
-    let contact: number
-    if (attachment.type === "edge") {
-      const fraction =
-        (point[tangent] - attachment.from[tangent]) /
-        (attachment.to[tangent] - attachment.from[tangent])
-      contact =
-        attachment.from[normal] +
-        fraction * (attachment.to[normal] - attachment.from[normal])
-    } else {
-      contact =
-        attachment.center[normal] +
-        (attachment.type === "arc"
-          ? attachment.normalSign
-          : direction[normal]) *
-          // Tangent bounds keep this on the circle. At exact tangency,
-          // floating-point subtraction can leave a tiny negative radicand.
-          Math.sqrt(
-            Math.max(
-              0,
-              attachment.radius ** 2 -
-                (point[tangent] - attachment.center[tangent]) ** 2,
-            ),
-          )
-    }
-    const length = Math.round((point[normal] - contact) * direction[normal])
-    if (!Number.isFinite(length) || length < 0)
+  for (const placement of pinPlacements) {
+    placement.local = getLocalPinPosition({
+      position: placement.position,
+      grid,
+      origin: toSchematicPointInternalUnits(
+        origins.get(placement.componentId)!,
+      ),
+    })
+    const length = getPinLength({ pin: placement, point: placement.local })
+    if (length === undefined) continue
+    if (length < 0)
       throw new GridPlacementError(
         "Grid placement would move a pin inside its symbol body.",
       )
-    lengths.set(pin, fromSchematicInternalUnits(length))
+    lengths.set(placement.pin, fromSchematicInternalUnits(length))
   }
   // Commit the placement only after all connection and attachment checks pass.
   for (const { pin, local: point, attachment } of pinPlacements) {
