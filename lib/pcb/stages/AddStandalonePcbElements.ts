@@ -18,7 +18,11 @@ import {
   TextEffectsFont,
 } from "kicadts"
 import { applyToPoint } from "transformation-matrix"
-import { type ConverterContext, ConverterStage } from "../../types"
+import {
+  type ConverterContext,
+  ConverterStage,
+  type PcbNetInfo,
+} from "../../types"
 import { convertNpthHoles } from "./footprints-stage-converters/convertNpthHoles"
 import { applyInferredFootprintType } from "./utils/applyInferredFootprintType"
 import { createSmdPadFromCircuitJson } from "./utils/CreateSmdPadFromCircuitJson"
@@ -69,6 +73,7 @@ export class AddStandalonePcbElements extends ConverterStage<
   private holeReferenceCount = 0
   /** References already on the board; filled when the first hole needs one. */
   private usedReferences: Set<string> | undefined
+  private sourcePortNetKeys: Record<string, string[]> = Object.create(null)
 
   constructor(input: CircuitJson, ctx: ConverterContext) {
     super(input, ctx)
@@ -86,6 +91,67 @@ export class AddStandalonePcbElements extends ConverterStage<
         (paste) => !paste.pcb_component_id && !paste.pcb_smtpad_id,
       ),
     ]
+
+    // Imported ports may have trace membership without connectivity keys.
+    for (const trace of ctx.db.source_trace?.list() ?? []) {
+      const keys = [
+        trace.subcircuit_connectivity_map_key,
+        ...(trace.connected_source_net_ids ?? []).map((id) => {
+          const net = ctx.db.source_net?.get(id)
+          return net?.subcircuit_connectivity_map_key || net?.source_net_id
+        }),
+      ].filter((key): key is string => Boolean(key))
+      for (const portId of trace.connected_source_port_ids ?? []) {
+        this.sourcePortNetKeys[portId] ??= []
+        this.sourcePortNetKeys[portId].push(...keys)
+      }
+    }
+  }
+
+  private getNetInfoForStandaloneElement(
+    element: PcbSmtPad | PcbPlatedHole,
+  ): PcbNetInfo | undefined {
+    const pcbNetMap = this.ctx.pcbNetMap
+    if (!pcbNetMap) return undefined
+
+    const elementId =
+      element.type === "pcb_smtpad"
+        ? element.pcb_smtpad_id
+        : element.pcb_plated_hole_id
+    const pcbPortId = element.pcb_port_id ?? undefined
+    const pcbPort = pcbPortId ? this.ctx.db.pcb_port?.get(pcbPortId) : undefined
+    const sourcePortId = pcbPort?.source_port_id
+    const sourcePort = sourcePortId
+      ? this.ctx.db.source_port?.get(sourcePortId)
+      : undefined
+    const directConnectivityKey =
+      "subcircuit_connectivity_map_key" in element &&
+      typeof element.subcircuit_connectivity_map_key === "string"
+        ? element.subcircuit_connectivity_map_key
+        : undefined
+
+    const keys = [
+      elementId,
+      pcbPortId,
+      sourcePortId,
+      ...(sourcePortId ? (this.sourcePortNetKeys[sourcePortId] ?? []) : []),
+      sourcePort?.subcircuit_connectivity_map_key,
+      directConnectivityKey,
+    ]
+    const nets: PcbNetInfo[] = []
+    for (const key of keys) {
+      const net = key ? pcbNetMap.get(key) : undefined
+      if (net && !nets.some((existing) => existing.id === net.id)) {
+        nets.push(net)
+      }
+    }
+    if (nets.length > 1) {
+      const label = sourcePort?.name || elementId
+      throw new Error(
+        `Cannot export standalone ${element.type} ${label}: multiple KiCad nets (${nets.map((net) => net.name).join(", ")})`,
+      )
+    }
+    return nets[0]
   }
 
   override _step(): void {
@@ -128,6 +194,7 @@ export class AddStandalonePcbElements extends ConverterStage<
           componentCenter: padCenter,
           padNumber: 1,
           componentRotation: 0,
+          netInfo: this.getNetInfoForStandaloneElement(pcbPad),
           componentId: pcbPad.pcb_smtpad_id,
         }),
         ...linkedSolderPaste.map((solderPaste) =>
@@ -207,6 +274,7 @@ export class AddStandalonePcbElements extends ConverterStage<
         componentCenter: { x: hole.x, y: hole.y },
         padNumber: 1,
         componentRotation: 0,
+        netInfo: this.getNetInfoForStandaloneElement(hole),
       })
 
       if (pad) {
