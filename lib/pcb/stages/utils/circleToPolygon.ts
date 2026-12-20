@@ -6,6 +6,16 @@ export const circleToPolygon = (
   center: { x: number; y: number },
   radius: number,
 ): [number, number][] => {
+  if (
+    !Number.isFinite(center.x) ||
+    !Number.isFinite(center.y) ||
+    !Number.isFinite(radius) ||
+    radius <= 0
+  ) {
+    throw new RangeError(
+      "circleToPolygon requires a finite center and a positive finite radius",
+    )
+  }
   const circumference = 2 * Math.PI * radius
   let steps = Math.ceil(circumference / CIRCLE_APPROX_SEGMENT_LENGTH)
   steps = Math.max(

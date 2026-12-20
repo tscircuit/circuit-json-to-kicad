@@ -24,8 +24,31 @@ const toNumber = (
 ): number | undefined => {
   if (value === undefined) return fallback
   const parsed = typeof value === "number" ? value : Number.parseFloat(value)
-  if (Number.isNaN(parsed)) return fallback
+  if (!Number.isFinite(parsed)) return fallback
   return parsed
+}
+
+const cloneTextEffectsFont = (font: TextEffectsFont): TextEffectsFont => {
+  const cloned = new TextEffectsFont()
+  if (font.size) {
+    cloned.size = { width: font.size.width, height: font.size.height }
+  }
+  if (font.thickness !== undefined) {
+    cloned.thickness = font.thickness
+  }
+  if (font.face !== undefined) {
+    cloned.face = font.face
+  }
+  if (font.bold !== undefined) {
+    cloned.bold = font.bold
+  }
+  if (font.italic !== undefined) {
+    cloned.italic = font.italic
+  }
+  if (font.color !== undefined) {
+    cloned.color = font.color
+  }
+  return cloned
 }
 
 const createTextEffects = (
@@ -35,7 +58,7 @@ const createTextEffects = (
   if (!effectsMeta) return fallback
 
   const effects = new TextEffects({
-    font: fallback?.font,
+    font: fallback?.font ? cloneTextEffectsFont(fallback.font) : undefined,
     justify: fallback?.justify,
     hiddenText: fallback?.hiddenText ?? false,
   })
@@ -62,7 +85,10 @@ const createTextEffects = (
   if (!effects.font.size) {
     effects.font.size = { width: DEFAULT_TEXT_SIZE, height: DEFAULT_TEXT_SIZE }
   }
-  if (!effects.font.thickness && effectsMeta.font?.thickness !== undefined) {
+  if (
+    effects.font.thickness === undefined &&
+    effectsMeta.font?.thickness !== undefined
+  ) {
     effects.font.thickness = DEFAULT_TEXT_THICKNESS
   }
 

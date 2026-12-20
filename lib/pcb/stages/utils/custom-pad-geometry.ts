@@ -12,6 +12,8 @@ export const triangulatePolygonWithHoles = (
   outerContour: Point[],
   holes: Point[][] = [],
 ): Triangle[] => {
+  if (outerContour.length < 3) return []
+
   const flattenedPoints: number[] = []
   const holeIndices: number[] = []
   let pointCount = 0
@@ -25,6 +27,7 @@ export const triangulatePolygonWithHoles = (
 
   addContour(outerContour)
   for (const hole of holes) {
+    if (hole.length < 3) continue
     holeIndices.push(pointCount)
     addContour(hole)
   }
@@ -136,8 +139,18 @@ export const createEllipseContour = ({
   height: number
   segmentCount?: number
 }): Point[] => {
-  if (width <= 0 || height <= 0) {
-    throw new Error("Ellipse must have positive dimensions")
+  if (
+    !Number.isFinite(center.x) ||
+    !Number.isFinite(center.y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    throw new Error("Ellipse must have finite center and positive dimensions")
+  }
+  if (!Number.isInteger(segmentCount) || segmentCount < 3) {
+    throw new RangeError("Ellipse segmentCount must be an integer >= 3")
   }
 
   // KiCad has no elliptical pad primitive. With the default 64 segments, the
