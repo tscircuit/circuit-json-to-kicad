@@ -13,18 +13,26 @@ import { AddViasStage } from "./stages/AddViasStage"
 import { AddStandalonePcbElements } from "./stages/AddStandalonePcbElements"
 import { AddGraphicsStage } from "./stages/AddGraphicsStage"
 
-interface CircuitJsonToKicadPcbOptions {
+export interface CircuitJsonToKicadPcbOptions {
   /**
-   * Set to true to embed "${KIPRJMOD}/3dmodels" 3D model references for
-   * builtin footprints. Enable this in the CLI zip export.
-   * Defaults to false.
+   * Include builtin 3D model references. Defaults to true; files are not bundled.
    */
   includeBuiltin3dModels?: boolean
+  /**
+   * Rewrite user 3D model paths and collect their sources for packaging.
+   * Defaults to false; callers must supply the referenced files.
+   */
+  rewriteUser3dModelPaths?: boolean
   /**
    * Project name used as the .3dshapes folder for user-provided models.
    * e.g. "index" → "3dmodels/index.3dshapes/{filename}"
    */
   projectName?: string
+  /**
+   * Stroke width in millimetres for generated Edge.Cuts graphics.
+   * Defaults to 0.1 mm when the source format does not provide one.
+   */
+  edgeCutsWidth?: number
 }
 
 export class CircuitJsonToKicadPcbConverter {
@@ -61,15 +69,14 @@ export class CircuitJsonToKicadPcbConverter {
         scale(CIRCUIT_JSON_TO_MM_SCALE, -CIRCUIT_JSON_TO_MM_SCALE),
       ),
       projectName: options?.projectName,
+      edgeCutsWidth: options?.edgeCutsWidth,
       pcbModel3dSourcePaths: [],
     }
 
     this.pipeline = [
       new InitializePcbStage(circuitJson, this.ctx),
       new AddNetsStage(circuitJson, this.ctx),
-      new AddFootprintsStage(circuitJson, this.ctx, {
-        includeBuiltin3dModels: options?.includeBuiltin3dModels,
-      }),
+      new AddFootprintsStage(circuitJson, this.ctx, options),
       new AddTracesStage(circuitJson, this.ctx),
       new AddViasStage(circuitJson, this.ctx),
       new AddCopperPoursStage(circuitJson, this.ctx),

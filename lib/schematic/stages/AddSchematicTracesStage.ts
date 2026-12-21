@@ -1,7 +1,7 @@
 import type { CircuitJson } from "circuit-json"
 import type { KicadSch } from "kicadts"
 import { Wire, Pts, Xy, Stroke, Junction, Uuid } from "kicadts"
-import { applyToPoint } from "transformation-matrix"
+import { transformSchematicConnectionPoint } from "./utils/schematicCoordinates"
 import { ConverterStage, type ConverterContext } from "../../types"
 
 const DEFAULT_LINE_WIDTH_MM = 0.254
@@ -36,7 +36,7 @@ export class AddSchematicTracesStage extends ConverterStage<
       // Add wires for each edge in the trace
       for (const edge of schematicTrace.edges) {
         const wire = this.createWireFromEdge(edge)
-        wires.push(wire)
+        if (wire) wires.push(wire)
       }
 
       // Add junctions at junction points
@@ -54,9 +54,10 @@ export class AddSchematicTracesStage extends ConverterStage<
   }
 
   /**
-   * Create a KiCad wire from a schematic trace edge
+   * Create a KiCad wire from a schematic trace edge. Returns null when both
+   * ends are placed at the same grid point, which leaves no wire to draw.
    */
-  private createWireFromEdge(edge: any): Wire {
+  private createWireFromEdge(edge: any): Wire | null {
     const wire = new Wire()
 
     if (!this.ctx.c2kMatSch) {
@@ -66,19 +67,28 @@ export class AddSchematicTracesStage extends ConverterStage<
     }
 
     // Transform circuit-json coordinates to KiCad coordinates using c2kMatSch
-    const from = applyToPoint(this.ctx.c2kMatSch, {
-      x: edge.from.x,
-      y: edge.from.y,
+    const from = transformSchematicConnectionPoint({
+      transform: this.ctx.c2kMatSch,
+      point: {
+        x: edge.from.x,
+        y: edge.from.y,
+      },
+      grid: this.ctx.schematicConnectionGrid,
     })
-    const to = applyToPoint(this.ctx.c2kMatSch, {
-      x: edge.to.x,
-      y: edge.to.y,
+    const to = transformSchematicConnectionPoint({
+      transform: this.ctx.c2kMatSch,
+      point: {
+        x: edge.to.x,
+        y: edge.to.y,
+      },
+      grid: this.ctx.schematicConnectionGrid,
     })
 
     const x1 = from.x
     const y1 = from.y
     const x2 = to.x
     const y2 = to.y
+    if (x1 === x2 && y1 === y2) return null
 
     // Create points for the wire
     const pts = new Pts([new Xy(x1, y1), new Xy(x2, y2)])
@@ -107,9 +117,13 @@ export class AddSchematicTracesStage extends ConverterStage<
     }
 
     // Transform circuit-json coordinates to KiCad coordinates using c2kMatSch
-    const { x, y } = applyToPoint(this.ctx.c2kMatSch, {
-      x: junction.x,
-      y: junction.y,
+    const { x, y } = transformSchematicConnectionPoint({
+      transform: this.ctx.c2kMatSch,
+      point: {
+        x: junction.x,
+        y: junction.y,
+      },
+      grid: this.ctx.schematicConnectionGrid,
     })
 
     const kicadJunction = new Junction({

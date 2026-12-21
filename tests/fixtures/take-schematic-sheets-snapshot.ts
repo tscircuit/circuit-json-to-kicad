@@ -3,15 +3,18 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { CircuitJson } from "circuit-json"
-import { convertCircuitJsonToStackedSchematicSheetsSvg } from "circuit-to-svg"
+import { convertCircuitJsonToSchematicSvg } from "circuit-to-svg"
 import { parseKicadSch } from "kicadts"
 import sharp from "sharp"
+import { stackPngsHorizontally } from "./stackPngsHorizontally"
 import { stackPngsVertically } from "./stackPngsVertically"
 
 export interface SchematicSheetsSnapshot {
   /** Per-page SVG names kicad-cli produced (root/overview page + one per sheet) */
   svgNames: string[]
-  /** tscircuit stacked-sheets render above the KiCad-rendered hierarchy, as one PNG */
+  /** Raw per-page SVG output, keyed by the filename produced by kicad-cli. */
+  svgFiles: Record<string, string>
+  /** KiCad root page followed by one tscircuit/KiCad comparison row per child sheet. */
   stackedPng: Buffer
 }
 
@@ -48,14 +51,18 @@ function svgSheetRank(
 ): number {
   if (svgName === `${rootBase}.svg`) return -1
   const sheetName = svgName.slice(rootBase.length + 1, -".svg".length)
-  const idx = orderedSheetNames.indexOf(sheetName)
+  // kicad-cli replaces path separators in sheet display names when deriving
+  // per-page SVG filenames (for example, "I/O" becomes "I_O").
+  const idx = orderedSheetNames
+    .map((name) => name.replace(/[\\/]/g, "_"))
+    .indexOf(sheetName)
   return idx === -1 ? Number.MAX_SAFE_INTEGER : idx
 }
 
 /**
  * Renders a full hierarchical KiCad schematic project (root + child sheet files)
- * with real `kicad-cli`, then stacks the tscircuit stacked-sheets render above
- * the per-sheet KiCad renders so a reviewer can compare them side by side.
+ * with real `kicad-cli`, then renders the KiCad root page followed by one
+ * side-by-side Circuit JSON/KiCad comparison row for each child sheet.
  *
  * Throws if kicad-cli fails to parse/render the hierarchy, so a malformed sheet
  * node, instance path, or missing child file fails the test loudly.
@@ -64,8 +71,14 @@ export const takeSchematicSheetsSnapshot = async (params: {
   circuitJson: CircuitJson
   files: { filename: string; content: string }[]
   rootFilename: string
+  sheetComparisonLayout?: "horizontal" | "vertical"
 }): Promise<SchematicSheetsSnapshot> => {
-  const { circuitJson, files, rootFilename } = params
+  const {
+    circuitJson,
+    files,
+    rootFilename,
+    sheetComparisonLayout = "horizontal",
+  } = params
 
   const kicadCliVersion = await $`kicad-cli --version`
   if (!kicadCliVersion.stdout.toString().trim().startsWith("10.")) {
@@ -116,29 +129,48 @@ export const takeSchematicSheetsSnapshot = async (params: {
       throw new Error("kicad-cli produced no SVG files")
     }
 
-    // KiCad column: each sheet's SVG -> labeled PNG -> stacked.
+    // Render the KiCad root page and child sheets in hierarchy order.
     const kicadPngs: Buffer[] = []
+    const svgFiles: Record<string, string> = {}
     for (const svgName of svgNames) {
       const svgBuffer = await readFile(join(outputDir, svgName))
+      svgFiles[svgName] = svgBuffer.toString("utf8")
       const png = await sharp(svgBuffer, { density: 100 }).png().toBuffer()
       kicadPngs.push(await withLabel(png, svgName, 22, 6))
     }
-    const kicadStackedPng = await stackPngsVertically(kicadPngs)
+    const sourceSheets = circuitJson
+      .filter((element) => element.type === "schematic_sheet")
+      .sort(
+        (left, right) =>
+          Number(left.sheet_index ?? 0) - Number(right.sheet_index ?? 0),
+      )
+    const comparisonRows = [kicadPngs[0]!]
+    for (const [sheetIndex, sourceSheet] of sourceSheets.entries()) {
+      const sourceSvg = convertCircuitJsonToSchematicSvg(circuitJson as any, {
+        schematicSheetId: String(sourceSheet.schematic_sheet_id),
+      })
+      const sourcePng = await sharp(Buffer.from(sourceSvg)).png().toBuffer()
+      const sourceSheetName = String(
+        Reflect.get(sourceSheet, "display_name") ?? sourceSheet.name,
+      )
+      const kicadPng = kicadPngs[sheetIndex + 1]
+      if (!kicadPng) {
+        throw new Error(`Missing KiCad render for ${sourceSheetName}`)
+      }
+      const sheetComparisonPngs = [
+        await withLabel(sourcePng, `Circuit JSON: ${sourceSheetName}`, 22, 6),
+        kicadPng,
+      ]
+      comparisonRows.push(
+        sheetComparisonLayout === "vertical"
+          ? await stackPngsVertically(sheetComparisonPngs)
+          : await stackPngsHorizontally(sheetComparisonPngs),
+      )
+    }
 
-    // tscircuit column: the stacked-sheets schematic render.
-    const circuitJsonSvg = convertCircuitJsonToStackedSchematicSheetsSvg(
-      circuitJson as any,
-    )
-    const circuitJsonPng = await sharp(Buffer.from(circuitJsonSvg))
-      .png()
-      .toBuffer()
+    const stackedPng = await stackPngsVertically(comparisonRows)
 
-    const stackedPng = await stackPngsVertically([
-      await withLabel(circuitJsonPng, "Circuit JSON (tscircuit)", 26, 8),
-      await withLabel(kicadStackedPng, "KiCad", 26, 8),
-    ])
-
-    return { svgNames, stackedPng }
+    return { svgFiles, svgNames, stackedPng }
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }

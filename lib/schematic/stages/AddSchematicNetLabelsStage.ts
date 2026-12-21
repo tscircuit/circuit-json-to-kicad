@@ -13,7 +13,7 @@ import {
   TextEffectsJustify,
   GlobalLabel,
 } from "kicadts"
-import { applyToPoint } from "transformation-matrix"
+import { transformSchematicConnectionPoint } from "./utils/schematicCoordinates"
 import { ConverterStage } from "../../types"
 import { symbols } from "schematic-symbols"
 import { calculatePinPosition } from "./utils/calculatePinPosition"
@@ -105,7 +105,11 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
       y: netLabel.anchor_position?.y ?? netLabel.center?.y ?? 0,
     }
 
-    const anchorInKicad = applyToPoint(this.ctx.c2kMatSch, anchorPoint)
+    const anchorInKicad = transformSchematicConnectionPoint({
+      transform: this.ctx.c2kMatSch,
+      point: anchorPoint,
+      grid: this.ctx.schematicConnectionGrid,
+    })
     let { x, y } = anchorInKicad
 
     const symbolData = symbols[symbolName as keyof typeof symbols]
@@ -123,17 +127,18 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
       y += pinPosition.y
     }
 
+    const reference = `#PWR${netLabel.schematic_net_label_id}`
     const uuid = crypto.randomUUID()
 
     const symbol = new SchematicSymbol({
       at: [x, y, 0],
       unit: 1,
       excludeFromSim: false,
-      inBom: true,
-      onBoard: true,
+      inBom: false,
+      onBoard: false,
       dnp: false,
       uuid: uuid,
-      fieldsAutoplaced: true,
+      fieldsAutoplaced: false,
     })
 
     // Use Custom library for schematic-symbols symbols
@@ -144,23 +149,22 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
     const isUpSymbol =
       symbolName.includes("_up") || symbolName.toLowerCase().includes("vcc")
     const referenceOffset = isUpSymbol ? -4 : 4
-    const valueOffset = isUpSymbol ? -6 : 6
 
     // Add properties
     const referenceProperty = new SymbolProperty({
       key: "Reference",
-      value: labelText, // Use the label text as the reference
+      value: reference,
       id: 0,
       at: [x, y + referenceOffset, 0],
-      effects: this.createTextEffects(1.27, false),
+      effects: this.createTextEffects(1.27, true),
     })
 
     const valueProperty = new SymbolProperty({
       key: "Value",
       value: labelText,
       id: 1,
-      at: [x, y + valueOffset, 0],
-      effects: this.createTextEffects(1.27, true),
+      at: [x, y + referenceOffset, 0],
+      effects: this.createTextEffects(1.27, false),
     })
 
     const footprintProperty = new SymbolProperty({
@@ -208,7 +212,7 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
     const instancePathPrefix =
       this.ctx.symbolInstancePathPrefix ?? `/${kicadSch?.uuid?.value || ""}`
     const path = new SymbolInstancePath(instancePathPrefix)
-    path.reference = labelText
+    path.reference = reference
     path.unit = 1
     project.paths.push(path)
     instances.projects.push(project)
@@ -229,9 +233,13 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
 
     // Transform circuit-json coordinates to KiCad coordinates
     // Use anchor_position as primary source, fallback to center if not available
-    const { x, y } = applyToPoint(this.ctx.c2kMatSch, {
-      x: netLabel.anchor_position?.x ?? netLabel.center?.x ?? 0,
-      y: netLabel.anchor_position?.y ?? netLabel.center?.y ?? 0,
+    const { x, y } = transformSchematicConnectionPoint({
+      transform: this.ctx.c2kMatSch,
+      point: {
+        x: netLabel.anchor_position?.x ?? netLabel.center?.x ?? 0,
+        y: netLabel.anchor_position?.y ?? netLabel.center?.y ?? 0,
+      },
+      grid: this.ctx.schematicConnectionGrid,
     })
 
     // circuit-json anchor_side is "which edge of the label is attached to net".
@@ -283,7 +291,9 @@ export class AddSchematicNetLabelsStage extends ConverterStage<
       at: [x, y, orientation.angle],
       effects: effects,
       uuid: crypto.randomUUID(),
-      fieldsAutoplaced: true,
+      // Keep the label anchor supplied by Circuit JSON instead of allowing
+      // KiCad to reposition it when the schematic is opened.
+      fieldsAutoplaced: false,
     })
 
     return globalLabel

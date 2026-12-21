@@ -1,20 +1,29 @@
 import type {
-  SourceComponentBase,
-  SchematicComponent,
   CadComponent,
+  SchematicComponent,
+  SourceComponentBase,
   SourceSimplePinHeader,
 } from "circuit-json"
+import { symbols } from "schematic-symbols"
 import {
   getKicadCompatibleComponentName,
   getReferencePrefixForComponent,
 } from "../utils/getKicadCompatibleComponentName"
-import { symbols } from "schematic-symbols"
 
 /**
  * Checks if a symbol name is a known builtin symbol from schematic-symbols package.
  */
 function isBuiltinSymbol(symbolName: string): boolean {
   return symbolName in symbols
+}
+
+function sanitizeLibraryIdentifierPart(value: string): string {
+  return (
+    value
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "") || "connector"
+  )
 }
 
 /**
@@ -59,7 +68,10 @@ export function getLibraryId(
   }
   if (sourceComp.ftype === "simple_pin_header") {
     const pinCount = (sourceComp as SourceSimplePinHeader).pin_count
-    return `Connector_Generic:Conn_01x${pinCount}`
+    const instanceName = sanitizeLibraryIdentifierPart(
+      sourceComp.name ?? schematicComp.schematic_component_id,
+    )
+    return `Connector_Generic:Conn_01x${pinCount}_${instanceName}`
   }
 
   // Generate ergonomic name using manufacturer part number or footprint string
@@ -73,4 +85,12 @@ export function getLibraryId(
 
   // Combine prefix with ergonomic name for the library ID
   return `Device:${refPrefix}_${ergonomicName}`
+}
+
+export function getComponentLevelLibraryId(
+  sourceComp: SourceComponentBase,
+  schematicComp: SchematicComponent,
+  cadComponent?: CadComponent | null,
+): string {
+  return `${getLibraryId(sourceComp, schematicComp, cadComponent)}_${sanitizeLibraryIdentifierPart(schematicComp.schematic_component_id)}`
 }

@@ -1,30 +1,45 @@
-import type { CircuitJson, SchematicComponent } from "circuit-json"
+import { applySymbolProperty } from "../../kicad-library/kicad-library-converter-utils/applyKicadSymbolMetadata"
+import { getPhysicalPinName } from "../../utils/getPhysicalPinName"
+import type {
+  CircuitJson,
+  SchematicComponent,
+  SchematicText,
+} from "circuit-json"
+import { formatSiUnit } from "format-si-unit"
 import type { KicadSch } from "kicadts"
 import {
+  EmbeddedFonts,
   SchematicSymbol,
-  SymbolLibId,
-  SymbolProperty,
-  SymbolPin,
+  SymbolInstancePath,
   SymbolInstances,
   SymbolInstancesProject,
-  SymbolInstancePath,
-  Uuid,
+  SymbolLibId,
+  SymbolPin,
+  SymbolPinNames,
+  SymbolPinNumbers,
+  SymbolProperty,
   TextEffects,
   TextEffectsFont,
   TextEffectsJustify,
-  EmbeddedFonts,
-  SymbolPinNames,
-  SymbolPinNumbers,
+  Uuid,
 } from "kicadts"
-import { applyToPoint } from "transformation-matrix"
-import { ConverterStage, type ConverterContext } from "../../types"
-import { symbols } from "schematic-symbols"
-import { getLibraryId } from "../getLibraryId"
+import { applyToPoint, compose, translate } from "transformation-matrix"
+import { type ConverterContext, ConverterStage } from "../../types"
+import { getReferenceDesignator } from "../../utils/getKicadCompatibleComponentName"
+import { getSchematicSymbolData } from "../getSchematicSymbolData"
+import { resolveSchematicComponentSymbol } from "../resolveSchematicComponentSymbol"
+import { getKicadTextSize } from "./utils/getKicadTextSize"
 import {
-  getReferenceDesignator,
-  getKicadCompatibleComponentName,
-} from "../../utils/getKicadCompatibleComponentName"
-import type { KicadSymbolMetadata } from "@tscircuit/props"
+  getTextJustificationFromAnchor,
+  type TextJustification,
+} from "./utils/getTextJustificationFromAnchor"
+
+const DEFAULT_PROPERTY_FONT_SIZE = 1.27
+
+type SourceComponent = Extract<
+  CircuitJson[number],
+  { type: "source_component" }
+>
 
 /**
  * Adds schematic symbol instances (placed components) to the schematic
@@ -54,6 +69,20 @@ export class AddSchematicSymbolsStage extends ConverterStage<
 
       if (!sourceComponent) continue
 
+      const symbolContext = resolveSchematicComponentSymbol({
+        circuitJson: this.ctx.circuitJson,
+        schematicComponent,
+        sourceComponent,
+        cadComponents: db.cad_component?.list?.() ?? [],
+      })
+      const {
+        schematicSymbol,
+        schematicSymbolId,
+        hasLinkedSymbolPrimitives,
+        usesComponentLevelSymbolPrimitives,
+        libraryId,
+      } = symbolContext
+
       // Transform circuit-json coordinates to KiCad coordinates using c2kMatSch
       if (!this.ctx.c2kMatSch) continue
       const { x, y } = applyToPoint(this.ctx.c2kMatSch, {
@@ -71,115 +100,97 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         onBoard: true,
         dnp: false,
         uuid: uuid,
-        fieldsAutoplaced: true,
+        // Circuit JSON already supplies the intended field positions. Marking
+        // these fields as autoplaced lets KiCad rearrange them on load and
+        // breaks their alignment with pins and net labels.
+        fieldsAutoplaced: false,
       })
 
-      // Get the cad_component for footprinter_string (if available)
-      const cadComponent = db.cad_component
-        ?.list()
-        ?.find(
-          (cad: any) =>
-            cad.source_component_id === sourceComponent.source_component_id,
-        )
-
-      // Check for custom symbol via schematic_symbol_id
-      let schematicSymbolName: string | undefined
-      let schematicSymbolId = (schematicComponent as any).schematic_symbol_id
-
-      // If not on the component, check if there are primitives linked to this component
-      // that have a schematic_symbol_id (tscircuit links primitives to components this way)
-      if (!schematicSymbolId) {
-        const linkedPrimitive = this.ctx.circuitJson.find(
-          (el: any) =>
-            (el.type === "schematic_line" ||
-              el.type === "schematic_circle" ||
-              el.type === "schematic_path") &&
-            el.schematic_component_id ===
-              schematicComponent.schematic_component_id &&
-            el.schematic_symbol_id,
-        ) as any
-        if (linkedPrimitive) {
-          schematicSymbolId = linkedPrimitive.schematic_symbol_id
-        }
-      }
-
-      if (schematicSymbolId) {
-        const schematicSymbol = this.ctx.circuitJson.find(
-          (el: any) =>
-            el.type === "schematic_symbol" &&
-            el.schematic_symbol_id === schematicSymbolId,
-        ) as any
-        if (schematicSymbol?.name) {
-          schematicSymbolName = schematicSymbol.name
-        } else {
-          // Generate a name consistent with AddLibrarySymbolsStage
-          // Use getKicadCompatibleComponentName for consistent naming
-          const ergonomicName = getKicadCompatibleComponentName(
-            sourceComponent,
-            cadComponent,
-          )
-          if (ergonomicName) {
-            schematicSymbolName = ergonomicName
-          } else {
-            schematicSymbolName = `custom_${sourceComponent.ftype || "component"}_${schematicSymbolId}`
-          }
-        }
-      }
-
-      // Get the appropriate library ID based on component type
-      const libId = getLibraryId(
-        sourceComponent,
-        schematicComponent,
-        cadComponent,
-        schematicSymbolName,
+      const symLibId = new SymbolLibId(
+        this.ctx.schematicComponentLibraryIds?.get(
+          schematicComponent.schematic_component_id,
+        ) ?? libraryId,
       )
-      const symLibId = new SymbolLibId(libId)
       ;(symbol as any)._sxLibId = symLibId
 
       // Get component metadata
-      const { reference, value, description } =
-        this.getComponentMetadata(sourceComponent)
+      const { reference, value, description } = this.getComponentMetadata(
+        sourceComponent,
+        schematicComponent,
+      )
       const hasManufacturerValueForValuePlacement =
         (sourceComponent.ftype === "simple_chip" ||
           sourceComponent.ftype === "simple_connector") &&
         Boolean(sourceComponent.manufacturer_part_number)
 
       // Get text positions from schematic symbol definition
-      const { refTextPos, valTextPos } = this.getTextPositions(
-        schematicComponent,
-        hasManufacturerValueForValuePlacement,
-      )
+      const { refTextPos, valTextPos, refJustify, valJustify } =
+        this.getTextPositions({
+          schematicComponent,
+          placeValueAtNamePosition: hasManufacturerValueForValuePlacement,
+          isCustomSymbol: hasLinkedSymbolPrimitives,
+          reference,
+          value,
+        })
 
-      // Check for kicadSymbolMetadata from circuit-json element
-      let symbolMetadata: KicadSymbolMetadata | undefined
-      if (schematicSymbolId) {
-        const schSymEl = this.ctx.circuitJson.find(
-          (el) =>
-            el.type === "schematic_symbol" &&
-            el.schematic_symbol_id === schematicSymbolId,
-        )
-        if (schSymEl && schSymEl.type === "schematic_symbol") {
-          symbolMetadata = schSymEl.metadata?.kicad_symbol
-        }
+      const symbolMetadata = schematicSymbol
+        ? schematicSymbol.metadata?.kicad_symbol
+        : schematicComponent.metadata?.kicad_symbol
+
+      // Match the resolved {REF} label within this custom symbol instance.
+      // AddLibrarySymbolsStage omits the same label from the shared drawing.
+      let customReferenceText: SchematicText | undefined
+      if (schematicSymbolId && sourceComponent.name) {
+        customReferenceText = db.schematic_text
+          .list()
+          .find(
+            (text) =>
+              text.schematic_symbol_id === schematicSymbolId &&
+              text.text === sourceComponent.name,
+          )
       }
+      const customReferencePosition = this.getTextPosition(customReferenceText)
+      const referencePosition = customReferencePosition?.position ?? refTextPos
+      const referenceSize = customReferenceText
+        ? getKicadTextSize({
+            fontSize: customReferenceText.font_size,
+            scaleFactor: this.ctx.kicadSchematicScaleFactor!,
+          })
+        : DEFAULT_PROPERTY_FONT_SIZE
 
       // Add properties for this instance, applying metadata if available
       const refMeta = symbolMetadata?.properties?.Reference
+      const hideGeneratedCustomReference =
+        Boolean(schematicSymbolId) || usesComponentLevelSymbolPrimitives
       const referenceProperty = new SymbolProperty({
         key: "Reference",
         value: refMeta?.value ?? reference,
         id: 0,
-        at: [refTextPos.x, refTextPos.y, 0],
+        at: [
+          referencePosition.x,
+          referencePosition.y,
+          customReferenceText?.rotation ?? 0,
+        ],
         effects: this.createTextEffects(
-          Number(refMeta?.effects?.font?.size?.x ?? 1.27),
-          refMeta?.effects?.hide ?? false,
+          refMeta?.effects?.font?.size?.x ?? referenceSize,
+          {
+            hide:
+              refMeta?.effects?.hide ??
+              (hideGeneratedCustomReference && !customReferenceText),
+            justify: customReferencePosition?.justify ?? refJustify,
+          },
         ),
       })
 
       const hideValue =
+        Boolean(schematicSymbolId) ||
+        usesComponentLevelSymbolPrimitives ||
         (sourceComponent.ftype === "simple_chip" &&
           !hasManufacturerValueForValuePlacement) ||
-        sourceComponent.ftype === "simple_pin_header"
+        (sourceComponent.ftype === "simple_diode" &&
+          !schematicComponent.symbol_display_value) ||
+        sourceComponent.ftype === "simple_pin_header" ||
+        sourceComponent.ftype === "simple_test_point"
       const valMeta = symbolMetadata?.properties?.Value
       const valueProperty = new SymbolProperty({
         key: "Value",
@@ -187,8 +198,8 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         id: 1,
         at: [valTextPos.x, valTextPos.y, 0],
         effects: this.createTextEffects(
-          Number(valMeta?.effects?.font?.size?.x ?? 1.27),
-          valMeta?.effects?.hide ?? hideValue,
+          Number(valMeta?.effects?.font?.size?.x ?? DEFAULT_PROPERTY_FONT_SIZE),
+          { hide: valMeta?.effects?.hide ?? hideValue, justify: valJustify },
         ),
       })
 
@@ -198,7 +209,9 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         value: fpMeta?.value ?? "",
         id: 2,
         at: [x - 1.778, y, 90],
-        effects: this.createTextEffects(1.27, fpMeta?.effects?.hide ?? true),
+        effects: this.createTextEffects(DEFAULT_PROPERTY_FONT_SIZE, {
+          hide: fpMeta?.effects?.hide ?? true,
+        }),
       })
 
       const dsMeta = symbolMetadata?.properties?.Datasheet
@@ -207,7 +220,9 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         value: dsMeta?.value ?? "~",
         id: 3,
         at: [x, y, 0],
-        effects: this.createTextEffects(1.27, dsMeta?.effects?.hide ?? true),
+        effects: this.createTextEffects(DEFAULT_PROPERTY_FONT_SIZE, {
+          hide: dsMeta?.effects?.hide ?? true,
+        }),
       })
 
       const descMeta = symbolMetadata?.properties?.Description
@@ -216,7 +231,9 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         value: descMeta?.value ?? description,
         id: 4,
         at: [x, y, 0],
-        effects: this.createTextEffects(1.27, descMeta?.effects?.hide ?? true),
+        effects: this.createTextEffects(DEFAULT_PROPERTY_FONT_SIZE, {
+          hide: descMeta?.effects?.hide ?? true,
+        }),
       })
 
       symbol.properties.push(
@@ -235,7 +252,9 @@ export class AddSchematicSymbolsStage extends ConverterStage<
           value: kwMeta.value,
           id: 5,
           at: [x, y, 0],
-          effects: this.createTextEffects(1.27, kwMeta.effects?.hide ?? true),
+          effects: this.createTextEffects(DEFAULT_PROPERTY_FONT_SIZE, {
+            hide: kwMeta.effects?.hide ?? true,
+          }),
         })
         symbol.properties.push(keywordsProperty)
       }
@@ -248,12 +267,45 @@ export class AddSchematicSymbolsStage extends ConverterStage<
           value: fpFilterMeta.value,
           id: 6,
           at: [x, y, 0],
-          effects: this.createTextEffects(
-            1.27,
-            fpFilterMeta.effects?.hide ?? true,
-          ),
+          effects: this.createTextEffects(DEFAULT_PROPERTY_FONT_SIZE, {
+            hide: fpFilterMeta.effects?.hide ?? true,
+          }),
         })
         symbol.properties.push(fpFiltersProperty)
+      }
+
+      const builtInPropertyNames = new Set([
+        "Reference",
+        "Value",
+        "Footprint",
+        "Datasheet",
+        "Description",
+        "ki_keywords",
+        "ki_fp_filters",
+      ])
+      let nextPropertyId = 7
+      for (const propertyMeta of Object.values(
+        symbolMetadata?.properties ?? {},
+      )) {
+        const propertyId = Number(propertyMeta?.id)
+        if (Number.isFinite(propertyId)) {
+          nextPropertyId = Math.max(nextPropertyId, propertyId + 1)
+        }
+      }
+      for (const [key, propertyMeta] of Object.entries(
+        symbolMetadata?.properties ?? {},
+      )) {
+        if (!propertyMeta || builtInPropertyNames.has(key)) continue
+        applySymbolProperty({
+          symbol,
+          key,
+          propertyMeta: {
+            ...propertyMeta,
+            id: propertyMeta.id ?? nextPropertyId++,
+            at: propertyMeta.at ?? { x, y, rotation: 0 },
+            effects: { hide: true, ...propertyMeta.effects },
+          },
+        })
       }
 
       // Apply additional symbol metadata fields
@@ -302,7 +354,25 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         }
       }
 
-      // Add pin instances with UUIDs based on schematic ports
+      // Keep fields at their existing offsets from the placed symbol.
+      const placed = this.ctx.schematicComponentPositions?.get(
+        schematicComponent.schematic_component_id,
+      )
+      if (placed) {
+        const placementTransform = compose(
+          translate(placed.x, placed.y),
+          translate(-x, -y),
+        )
+        symbol.at = [placed.x, placed.y, 0]
+        for (const property of symbol.properties) {
+          if (!property.at) continue
+          const position = applyToPoint(placementTransform, property.at)
+          property.at.x = position.x
+          property.at.y = position.y
+        }
+      }
+
+      // Add pin instances with UUIDs based on schematic ports.
       // For custom symbols, use only ports with display_pin_label
       // For regular components, use all ports
       let schematicPorts = db.schematic_port
@@ -334,7 +404,12 @@ export class AddSchematicSymbolsStage extends ConverterStage<
         if (!port) continue
         const pin = new SymbolPin()
         // Use pin_number if available, otherwise use 1-based index
-        pin.numberString = `${port.pin_number || i + 1}`
+        pin.numberString =
+          getPhysicalPinName(
+            port.source_port_id
+              ? db.source_port.get(port.source_port_id)
+              : undefined,
+          ) ?? `${port.pin_number || i + 1}`
         pin.uuid = crypto.randomUUID()
         symbol.pins.push(pin)
       }
@@ -364,24 +439,39 @@ export class AddSchematicSymbolsStage extends ConverterStage<
   /**
    * Get text positions from schematic symbol definition or schematic_text elements
    */
-  private getTextPositions(
-    schematicComponent: SchematicComponent,
-    placeValueAtNamePosition: boolean,
-  ): {
+  private getTextPositions({
+    schematicComponent,
+    placeValueAtNamePosition,
+    isCustomSymbol,
+    reference,
+    value,
+  }: {
+    schematicComponent: SchematicComponent
+    placeValueAtNamePosition: boolean
+    isCustomSymbol: boolean
+    reference: string
+    value: string
+  }): {
     refTextPos: { x: number; y: number }
     valTextPos: { x: number; y: number }
+    refJustify?: TextJustification
+    valJustify?: TextJustification
   } {
     const c2kMatSch = this.ctx.c2kMatSch!
-    const schematicScale = c2kMatSch.a
     const symbolKicadPos = applyToPoint(c2kMatSch, {
       x: schematicComponent.center.x,
       y: schematicComponent.center.y,
     })
-    const componentHeightMm =
-      (schematicComponent.size?.height || 1) * schematicScale
+    const bodyEdge = applyToPoint(c2kMatSch, {
+      x: schematicComponent.center.x,
+      y:
+        schematicComponent.center.y +
+        (schematicComponent.size?.height || 1) / 2,
+    })
+    const componentHeightMm = Math.abs(bodyEdge.y - symbolKicadPos.y) * 2
     const referenceAboveBodyY = symbolKicadPos.y - componentHeightMm / 2 - 3
+    const valueBelowBodyY = symbolKicadPos.y + componentHeightMm / 2 + 3
 
-    const isCustomSymbol = this.isCustomSymbolComponent(schematicComponent)
     if (isCustomSymbol) {
       const customHeightMm =
         (schematicComponent.size?.height || 1) *
@@ -408,20 +498,44 @@ export class AddSchematicSymbolsStage extends ConverterStage<
       this.ctx.db.schematic_text
         ?.list?.()
         ?.filter(
-          (t: any) =>
+          (t) =>
             t.schematic_component_id ===
             schematicComponent.schematic_component_id,
         ) || []
 
-    // Look for reference text (usually the component name like "U1")
-    const refText = schematicTexts.find((t: any) => t.text && t.text.length > 0)
+    // Circuit JSON emits independent text primitives for component fields. Use
+    // the matching field text rather than choosing the first primitive or
+    // centering the field around the symbol: their positions encode the
+    // schematic author's intended alignment.
+    const referenceText = schematicTexts.find(
+      (text) => reference.length > 0 && text.text === reference,
+    )
+    const valueText = schematicTexts.find(
+      (text) => value.length > 0 && value !== reference && text.text === value,
+    )
+    const refTextPosFromCircuitJson = this.getTextPosition(referenceText)
+    const valTextPosFromCircuitJson = this.getTextPosition(valueText)
+
+    if (refTextPosFromCircuitJson || valTextPosFromCircuitJson) {
+      return {
+        refTextPos: refTextPosFromCircuitJson?.position ?? {
+          x: symbolKicadPos.x,
+          y: referenceAboveBodyY,
+        },
+        valTextPos: valTextPosFromCircuitJson?.position ?? {
+          x: symbolKicadPos.x,
+          y: valueBelowBodyY,
+        },
+        refJustify: refTextPosFromCircuitJson?.justify,
+        valJustify: valTextPosFromCircuitJson?.justify,
+      }
+    }
+
+    const refText = schematicTexts.find((t) => t.text && t.text.length > 0)
 
     if (refText) {
       // Use the schematic_text position for reference
-      const nameTextPos = applyToPoint(c2kMatSch, {
-        x: refText.position.x,
-        y: refText.position.y,
-      })
+      const nameTextPos = this.getTextPosition(refText)!.position
 
       if (placeValueAtNamePosition) {
         return {
@@ -431,7 +545,7 @@ export class AddSchematicSymbolsStage extends ConverterStage<
       }
 
       const refTextPos = nameTextPos
-      const valTextPos = { x: symbolKicadPos.x, y: symbolKicadPos.y + 6 }
+      const valTextPos = { x: symbolKicadPos.x, y: valueBelowBodyY }
       return { refTextPos, valTextPos }
     }
 
@@ -439,16 +553,16 @@ export class AddSchematicSymbolsStage extends ConverterStage<
     if (!symbolName) {
       return {
         refTextPos: { x: symbolKicadPos.x, y: referenceAboveBodyY },
-        valTextPos: { x: symbolKicadPos.x, y: symbolKicadPos.y + 6 },
+        valTextPos: { x: symbolKicadPos.x, y: valueBelowBodyY },
       }
     }
-    const symbol = (symbols as any)[symbolName]
+    const symbol = getSchematicSymbolData(symbolName)
 
     // Default positions if symbol not found
     if (!symbol) {
       return {
         refTextPos: { x: symbolKicadPos.x, y: referenceAboveBodyY },
-        valTextPos: { x: symbolKicadPos.x, y: symbolKicadPos.y + 6 },
+        valTextPos: { x: symbolKicadPos.x, y: valueBelowBodyY },
       }
     }
 
@@ -470,16 +584,10 @@ export class AddSchematicSymbolsStage extends ConverterStage<
     // Need to subtract symbol center to match the normalized geometry
     const symbolCenter = symbol.center || { x: 0, y: 0 }
 
-    const isVertical =
-      symbolName.includes("_down") || symbolName.includes("_up")
-    const horizontalTextOffset = isVertical ? 0.15 : 0
-
     const refTextPos = refTextPrimitive
       ? applyToPoint(c2kMatSch, {
           x:
-            schematicComponent.center.x +
-            (refTextPrimitive.x - symbolCenter.x) +
-            horizontalTextOffset,
+            schematicComponent.center.x + (refTextPrimitive.x - symbolCenter.x),
           y:
             schematicComponent.center.y + (refTextPrimitive.y - symbolCenter.y),
         })
@@ -488,36 +596,37 @@ export class AddSchematicSymbolsStage extends ConverterStage<
     const valTextPos = valTextPrimitive
       ? applyToPoint(c2kMatSch, {
           x:
-            schematicComponent.center.x +
-            (valTextPrimitive.x - symbolCenter.x) +
-            horizontalTextOffset,
+            schematicComponent.center.x + (valTextPrimitive.x - symbolCenter.x),
           y:
             schematicComponent.center.y + (valTextPrimitive.y - symbolCenter.y),
         })
-      : { x: symbolKicadPos.x, y: symbolKicadPos.y + 6 }
+      : { x: symbolKicadPos.x, y: valueBelowBodyY }
 
-    return { refTextPos, valTextPos }
+    // Text positions are anchor points, not centers. Preserve the primitive's
+    // alignment so longer fields grow away from the symbol instead of across it.
+    return {
+      refTextPos,
+      valTextPos,
+      refJustify: getTextJustificationFromAnchor(refTextPrimitive?.anchor),
+      valJustify: getTextJustificationFromAnchor(valTextPrimitive?.anchor),
+    }
   }
 
-  private isCustomSymbolComponent(
-    schematicComponent: SchematicComponent,
-  ): boolean {
-    const componentId = schematicComponent.schematic_component_id
-    if (!componentId) return false
-    return this.ctx.circuitJson.some(
-      (el: any) =>
-        (el.type === "schematic_line" ||
-          el.type === "schematic_circle" ||
-          el.type === "schematic_path") &&
-        el.schematic_component_id === componentId &&
-        el.schematic_symbol_id,
-    )
+  private getTextPosition(text?: SchematicText) {
+    if (!text) return undefined
+    return {
+      position: applyToPoint(this.ctx.c2kMatSch!, text.position),
+      justify: getTextJustificationFromAnchor(text.anchor),
+    }
   }
 
   /**
    * Get component metadata (reference, value, description)
    */
-  private getComponentMetadata(sourceComp: any): {
+  private getComponentMetadata(
+    sourceComp: SourceComponent,
+    schematicComp: SchematicComponent,
+  ): {
     reference: string
     value: string
     description: string
@@ -549,10 +658,23 @@ export class AddSchematicSymbolsStage extends ConverterStage<
       }
     }
 
+    if (sourceComp.ftype === "simple_crystal") {
+      const frequencyDisplay = `${formatSiUnit(sourceComp.frequency)}Hz`
+      const loadCapacitanceDisplay = sourceComp.load_capacitance
+        ? ` / ${formatSiUnit(sourceComp.load_capacitance)}F`
+        : ""
+
+      return {
+        reference,
+        value: `${frequencyDisplay}${loadCapacitanceDisplay}`,
+        description: "Crystal oscillator",
+      }
+    }
+
     if (sourceComp.ftype === "simple_diode") {
       return {
         reference,
-        value: "D",
+        value: sourceComp.manufacturer_part_number || "",
         description: "Diode",
       }
     }
@@ -596,7 +718,7 @@ export class AddSchematicSymbolsStage extends ConverterStage<
     // Default
     return {
       reference,
-      value: name,
+      value: schematicComp.symbol_display_value ?? name,
       description: "Component",
     }
   }
@@ -605,16 +727,16 @@ export class AddSchematicSymbolsStage extends ConverterStage<
    * Creates text effects for properties
    */
   private createTextEffects(
-    size: number,
-    hide = false,
-    justify?: "left" | "right",
+    size: number | { height: number; width: number },
+    {
+      hide = false,
+      justify,
+    }: { hide?: boolean; justify?: TextJustification } = {},
   ): TextEffects {
     const font = new TextEffectsFont()
-    font.size = { height: size, width: size }
+    font.size = typeof size === "number" ? { height: size, width: size } : size
 
-    const justifyObj = justify
-      ? new TextEffectsJustify({ horizontal: justify })
-      : undefined
+    const justifyObj = justify ? new TextEffectsJustify(justify) : undefined
 
     const effects = new TextEffects({
       font: font,
