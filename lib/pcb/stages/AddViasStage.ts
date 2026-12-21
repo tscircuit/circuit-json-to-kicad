@@ -9,6 +9,7 @@ import { ConverterStage, type PcbNetInfo } from "../../types"
 import { applyToPoint } from "transformation-matrix"
 import { generateDeterministicUuid } from "./utils/generateDeterministicUuid"
 import { createViaTenting } from "./utils/createViaTenting"
+import { finiteOr } from "./utils/finiteOr"
 import {
   getKicadLayer,
   getViaLayers,
@@ -241,8 +242,19 @@ export class AddViasStage extends ConverterStage<CircuitJson, KicadPcb> {
     const viaLayers = this.getKicadViaLayers(via)
 
     // Preserve explicit Circuit JSON via dimensions; only fall back when absent.
-    const viaSize = via.outer_diameter ?? DEFAULT_VIA_OUTER_DIAMETER
-    const viaDrill = via.hole_diameter ?? DEFAULT_VIA_HOLE_DIAMETER
+    // `??` alone is not enough: an unparseable user value (e.g. holeDiameter="abc")
+    // arrives here as NaN, not null/undefined, and would be written straight into
+    // the .kicad_pcb as `(drill NaN)`, which KiCad refuses to open.
+    const viaSize = finiteOr(
+      via.outer_diameter,
+      DEFAULT_VIA_OUTER_DIAMETER,
+      "pcb_via.outer_diameter",
+    )
+    const viaDrill = finiteOr(
+      via.hole_diameter,
+      DEFAULT_VIA_HOLE_DIAMETER,
+      "pcb_via.hole_diameter",
+    )
 
     // Create a via with deterministic UUID
     const viaData = `via:${transformedPos.x},${transformedPos.y}:${viaSize}:${viaDrill}:${via.net?.id ?? 0}`
