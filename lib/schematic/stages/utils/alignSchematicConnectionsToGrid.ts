@@ -8,12 +8,14 @@ import {
   Xy,
 } from "kicadts"
 import {
+  identity,
   applyToPoint,
   compose,
   scale,
   translate,
   type Matrix,
 } from "transformation-matrix"
+import { createPolylineFromPoints } from "../symbols-stage-converters/createPolylineFromPoints"
 import type { ConverterContext } from "../../../types"
 import {
   getSymbolArcAttachment,
@@ -217,6 +219,7 @@ function findAttachment({
 class GridPlacementError extends Error {}
 
 type PinPlacement = {
+  extensions?: SymbolPolyline[]
   pin: SymbolPin
   position: Point
   direction: Point
@@ -498,7 +501,9 @@ function addConnectionCoordinates({
 export function alignSchematicConnectionsToGrid(
   {
     components,
+    fixedLengthPins,
   }: {
+    fixedLengthPins?: WeakSet<SymbolPin>
     components: { component: SchematicComponent; symbol: SchematicSymbol }[]
   },
   ctx: ConverterContext,
@@ -564,7 +569,14 @@ export function alignSchematicConnectionsToGrid(
         })
         const attachment =
           tipAttachment ?? findAttachment({ symbol, point: body, direction })
+        const fixed =
+          fixedLengthPins?.has(pin) &&
+          attachment?.type === "edge" &&
+          (direction.x
+            ? attachment.from.x === attachment.to.x
+            : attachment.from.y === attachment.to.y)
         symbolPins.push({
+          extensions: fixed ? unit.polylines : undefined,
           pin,
           position,
           direction,
@@ -584,10 +596,11 @@ export function alignSchematicConnectionsToGrid(
               ? local
               : body
         const normalBounds = axes[normal].get(local[normal])!
+        const limit =
+          reference[normal] + (fixed ? direction[normal] * pinLength : 0)
         if (direction[normal] > 0)
-          normalBounds.lower = Math.max(normalBounds.lower, reference[normal])
-        else
-          normalBounds.upper = Math.min(normalBounds.upper, reference[normal])
+          normalBounds.lower = Math.max(normalBounds.lower, limit)
+        else normalBounds.upper = Math.min(normalBounds.upper, limit)
         if (attachment.type !== "lead") {
           const ends =
             attachment.type === "edge"
@@ -762,7 +775,13 @@ export function alignSchematicConnectionsToGrid(
     lengths.set(pin, fromSchematicInternalUnits(length))
   }
   // Commit the placement only after all connection and attachment checks pass.
-  for (const { pin, local: point, attachment } of pinPlacements) {
+  for (const {
+    pin,
+    local: point,
+    attachment,
+    extensions,
+    direction,
+  } of pinPlacements) {
     if (attachment?.type === "lead") {
       for (const { polyline, endpoint, inner } of attachment.strokes) {
         if (!samePoint(inner, attachment.inner)) {
@@ -792,7 +811,23 @@ export function alignSchematicConnectionsToGrid(
         endpoint.y = fromSchematicInternalUnits(point.y)
       }
     }
-    if (lengths.has(pin)) pin.length = lengths.get(pin)!
+    const distance = lengths.get(pin)
+    if (distance !== undefined && extensions) {
+      // The grid can leave a gap between the fixed-length pin and the body.
+      if (distance > pin.length!) {
+        extensions.push(
+          createPolylineFromPoints({
+            points: [pin.length!, distance].map((offset) => ({
+              x: fromSchematicInternalUnits(point.x) - direction.x * offset,
+              y: fromSchematicInternalUnits(point.y) - direction.y * offset,
+            })),
+            transform: identity(),
+            isFilled: false,
+            scale: 1,
+          }),
+        )
+      }
+    } else if (distance !== undefined) pin.length = distance
     pin.at = [
       fromSchematicInternalUnits(point.x),
       fromSchematicInternalUnits(point.y),

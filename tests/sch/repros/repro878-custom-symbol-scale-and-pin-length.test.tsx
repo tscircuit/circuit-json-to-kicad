@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { parseKicadSch, parseKicadSym } from "kicadts"
+import { parseKicadSch, parseKicadSym, Xy } from "kicadts"
 import {
   CircuitJsonToKicadLibraryConverter,
   CircuitJsonToKicadSchConverter,
@@ -131,4 +131,72 @@ test("repro878: applies kicadSymbolMetadata to custom symbols and validates opti
         customSymbolPinLength: -0.5,
       }),
   ).toThrow(RangeError)
+})
+test("configured pin length survives grid alignment on a rectangular symbol", async () => {
+  const circuit = new Circuit()
+  circuit.pcbDisabled = true
+  circuit.add(
+    <board width="20mm" height="10mm">
+      <chip
+        name="U1"
+        footprint="0402"
+        symbol={
+          <symbol name="Box">
+            <schematicrect
+              schX={0}
+              schY={0}
+              width={1}
+              height={1.2}
+              isFilled={false}
+              strokeWidth={0.05}
+            />
+            <port
+              name="1"
+              pinNumber={1}
+              direction="right"
+              schX={0.5}
+              schY={0.2}
+            />
+            <port
+              name="2"
+              pinNumber={2}
+              direction="left"
+              schX={-0.5}
+              schY={-0.2}
+            />
+          </symbol>
+        }
+      />
+    </board>,
+  )
+  await circuit.renderUntilSettled()
+  for (const schematicScaleFactor of [15, 10, 2.54]) {
+    const converter = new CircuitJsonToKicadSchConverter(
+      circuit.getCircuitJson(),
+      {
+        schematicScaleFactor,
+        customSymbolPinLength: 2.54,
+      },
+    )
+    converter.runUntilFinished()
+    const sch = parseKicadSch(converter.getOutputString())
+    const box = sch.libSymbols!.symbols.find(
+      (s) => s.libraryId === "Custom:Box",
+    )!
+    const pins = box.subSymbols.flatMap((u) => u.pins)
+    expect(pins).toHaveLength(2)
+    const leads = box.subSymbols.flatMap((u) => u.polylines)
+    expect(leads).toHaveLength(schematicScaleFactor === 2.54 ? 0 : 2)
+    for (const lead of leads) {
+      const [, end] = lead.points!.points
+      if (!(end instanceof Xy)) throw new Error("Expected a straight lead")
+      expect(Math.abs(end.x)).toBeCloseTo(schematicScaleFactor / 2)
+    }
+    for (const pin of pins) {
+      expect(pin.length).toBeCloseTo(2.54)
+      expect(Math.abs(pin.at!.x)).toBeGreaterThanOrEqual(
+        schematicScaleFactor / 2 + 2.54,
+      )
+    }
+  }
 })
