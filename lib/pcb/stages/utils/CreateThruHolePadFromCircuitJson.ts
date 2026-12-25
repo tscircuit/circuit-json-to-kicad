@@ -1,6 +1,6 @@
-import { FootprintPad, PadDrill, PadNet } from "kicadts"
 import type { PcbPlatedHole } from "circuit-json"
-import { applyToPoint, rotate, identity } from "transformation-matrix"
+import { FootprintPad, PadDrill, PadNet } from "kicadts"
+import { applyToPoint, identity, rotate } from "transformation-matrix"
 import type { PcbNetInfo } from "../../../types"
 import { generateDeterministicUuid } from "./generateDeterministicUuid"
 
@@ -23,10 +23,19 @@ export function createThruHolePadFromCircuitJson({
     return null
   }
 
-  const relativeX = platedHole.x - componentCenter.x
-  const relativeY = -(platedHole.y - componentCenter.y)
+  const holeOffsetX =
+    "hole_offset_x" in platedHole ? (platedHole.hole_offset_x ?? 0) : 0
+  const holeOffsetY =
+    "hole_offset_y" in platedHole ? (platedHole.hole_offset_y ?? 0) : 0
 
-  // Apply component rotation to pad position using transformation matrix
+  // KiCad anchors `(pad ... (at x y angle))` at the drill center and shifts the
+  // copper shape via `ShapePos = GetPosition() + RotatePoint(offset, angle)`.
+  // Circuit JSON anchors `(x, y)` at the copper pad center with `(hole_offset_x,
+  // hole_offset_y)` locating the drill in Y-up board coordinates.
+  const relativeX = platedHole.x + holeOffsetX - componentCenter.x
+  const relativeY = -(platedHole.y + holeOffsetY - componentCenter.y)
+
+  // Apply component rotation to drill position using transformation matrix
   const rotationMatrix =
     componentRotation !== 0
       ? rotate((componentRotation * Math.PI) / 180)
@@ -37,58 +46,60 @@ export function createThruHolePadFromCircuitJson({
     y: relativeY,
   })
 
-  // Determine pad shape based on plated hole shape
+  // Determine pad shape and absolute board orientation before computing the
+  // drill offset, since KiCad rotates drill.offset by the pad's orientation.
   let padShape: "circle" | "oval" | "rect" = "circle"
   let padSize: [number, number]
-  let drill: PadDrill
   let rotation = 0
 
-  const hasHoleOffset =
-    "hole_offset_x" in platedHole || "hole_offset_y" in platedHole
-
-  let drillOffset: { x: number; y: number } | undefined
-
-  if (hasHoleOffset) {
-    const rawOffset = {
-      x: platedHole.hole_offset_x ?? 0,
-      y: platedHole.hole_offset_y ?? 0,
-    }
-
-    if (rawOffset.x !== 0 || rawOffset.y !== 0) {
-      // KiCad's drill offset convention: positive X moves drill LEFT (inverted from normal)
-      // Y offset is relative to the pad which is already in KiCad's Y-down coordinate system
-      const rotatedOffset = applyToPoint(rotationMatrix, {
-        x: -rawOffset.x,
-        y: rawOffset.y,
-      })
-
-      drillOffset = rotatedOffset
-    }
-  }
-
   if (platedHole.shape === "circle") {
-    // Circular plated hole
     padShape = "circle"
     padSize = [platedHole.outer_diameter, platedHole.outer_diameter]
+  } else if (platedHole.shape === "pill" || platedHole.shape === "oval") {
+    padShape = "oval"
+    rotation = platedHole.ccw_rotation || 0
+    padSize = [platedHole.outer_width, platedHole.outer_height]
+  } else if (platedHole.shape === "pill_hole_with_rect_pad") {
+    padShape = "rect"
+    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+  } else if (platedHole.shape === "circular_hole_with_rect_pad") {
+    padShape = "rect"
+    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+    rotation = platedHole.rect_ccw_rotation || 0
+  } else if (platedHole.shape === "rotated_pill_hole_with_rect_pad") {
+    padShape = "rect"
+    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+    rotation = platedHole.rect_ccw_rotation || 0
+  } else {
+    padShape = "circle"
+    padSize = [1.6, 1.6]
+  }
+
+  let drillOffset: { x: number; y: number } | undefined
+  if (holeOffsetX !== 0 || holeOffsetY !== 0) {
+    // Board-frame vector from drill center to copper center in KiCad Y-down is
+    // (-holeOffsetX, holeOffsetY). Apply +rotation so KiCad's RotatePoint yields
+    // (-holeOffsetX, holeOffsetY) in board space.
+    const padRotationMatrix =
+      rotation !== 0 ? rotate((rotation * Math.PI) / 180) : identity()
+    drillOffset = applyToPoint(padRotationMatrix, {
+      x: -holeOffsetX,
+      y: holeOffsetY,
+    })
+  }
+
+  let drill: PadDrill
+  if (platedHole.shape === "circle") {
     drill = new PadDrill({
       diameter: platedHole.hole_diameter,
       offset: drillOffset,
     })
-  } else if (platedHole.shape === "pill" || platedHole.shape === "oval") {
-    // Pill-shaped plated hole (oval)
-    padShape = "oval"
-    rotation = platedHole.ccw_rotation || 0
-    padSize = [platedHole.outer_width, platedHole.outer_height]
-    drill = new PadDrill({
-      oval: true,
-      diameter: platedHole.hole_width,
-      width: platedHole.hole_height,
-      offset: drillOffset,
-    })
-  } else if (platedHole.shape === "pill_hole_with_rect_pad") {
-    // Pill hole with rectangular pad
-    padShape = "rect"
-    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
+  } else if (
+    platedHole.shape === "pill" ||
+    platedHole.shape === "oval" ||
+    platedHole.shape === "pill_hole_with_rect_pad" ||
+    platedHole.shape === "rotated_pill_hole_with_rect_pad"
+  ) {
     drill = new PadDrill({
       oval: true,
       diameter: platedHole.hole_width,
@@ -96,29 +107,11 @@ export function createThruHolePadFromCircuitJson({
       offset: drillOffset,
     })
   } else if (platedHole.shape === "circular_hole_with_rect_pad") {
-    // Circular hole with rectangular pad
-    padShape = "rect"
-    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
     drill = new PadDrill({
       diameter: platedHole.hole_diameter,
       offset: drillOffset,
     })
-    rotation = platedHole.rect_ccw_rotation || 0
-  } else if (platedHole.shape === "rotated_pill_hole_with_rect_pad") {
-    // Rotated pill hole with rectangular pad
-    padShape = "rect"
-    padSize = [platedHole.rect_pad_width, platedHole.rect_pad_height]
-    drill = new PadDrill({
-      oval: true,
-      diameter: platedHole.hole_width,
-      width: platedHole.hole_height,
-      offset: drillOffset,
-    })
-    rotation = platedHole.rect_ccw_rotation || 0
   } else {
-    // Default fallback
-    padShape = "circle"
-    padSize = [1.6, 1.6]
     drill = new PadDrill({ diameter: 0.8, offset: drillOffset })
   }
 
