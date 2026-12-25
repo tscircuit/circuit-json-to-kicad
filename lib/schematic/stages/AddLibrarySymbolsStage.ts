@@ -5,7 +5,7 @@ import type {
   SchematicPort,
   SourceComponentBase,
 } from "circuit-json"
-import type { KicadSch } from "kicadts"
+import type { KicadSch, SymbolPin } from "kicadts"
 import {
   EmbeddedFonts,
   LibSymbols,
@@ -41,6 +41,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
   CircuitJson,
   KicadSch
 > {
+  private fixedLengthPins = new WeakSet<SymbolPin>()
   private symbolDefinitionsByLibId = new Map<string, Map<string, string>>()
   private reservedLibraryIds = new Set<string>()
   private usedLibraryIds = new Set<string>()
@@ -64,7 +65,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
     const netLabelSymbols: SchematicSymbol[] = []
 
     const placement = alignSchematicConnectionsToGrid(
-      { components: componentSymbols },
+      { components: componentSymbols, fixedLengthPins: this.fixedLengthPins },
       this.ctx,
     )
     this.ctx.schematicConnectionGrid = placement.grid
@@ -337,7 +338,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       cadComponent,
     )
 
-    return this.createLibrarySymbol({
+    const symbol = this.createLibrarySymbol({
       libId: libraryId,
       symbolData,
       isChip: false, // Custom symbols are not treated as generic chips
@@ -349,6 +350,13 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       referencePrefix: getReferencePrefixForComponent(sourceComp),
       symbolScale: this.ctx.kicadSchematicScaleFactor!,
     })
+    if (schematicSymbol.metadata?.kicad_symbol) {
+      applyKicadSymbolMetadataToSymbol(
+        symbol,
+        schematicSymbol.metadata.kicad_symbol,
+      )
+    }
+    return symbol
   }
 
   /**
@@ -487,7 +495,11 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       schematicPorts: this.ctx.db.schematic_port.list(),
       sourcePorts: this.ctx.db.source_port.list(),
       c2kMatSch: this.ctx.c2kMatSch!,
+      customSymbolPinLength: this.ctx.customSymbolPinLength,
     })
+    if (!isChip && this.ctx.customSymbolPinLength !== undefined) {
+      for (const pin of pinSymbol.pins) this.fixedLengthPins.add(pin)
+    }
     symbol.subSymbols.push(pinSymbol)
 
     // Set embedded_fonts
