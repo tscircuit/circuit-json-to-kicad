@@ -51,6 +51,11 @@ export class AddKeepoutsStage extends ConverterStage<CircuitJson, KicadPcb> {
       })
 
       const placementRule = keepout.allow_placements ? "allowed" : "not_allowed"
+      const copperPourRule = (
+        keepout as PCBKeepout & { allow_copper_pour?: boolean }
+      ).allow_copper_pour
+        ? "allowed"
+        : "not_allowed"
 
       const zone = new Zone({
         net: 0,
@@ -61,7 +66,7 @@ export class AddKeepoutsStage extends ConverterStage<CircuitJson, KicadPcb> {
           tracks: "not_allowed",
           vias: "not_allowed",
           pads: placementRule,
-          copperpour: "not_allowed",
+          copperpour: copperPourRule,
           footprints: placementRule,
         }),
         polygons: [new ZonePolygon(new Pts(kicadPoints))],
