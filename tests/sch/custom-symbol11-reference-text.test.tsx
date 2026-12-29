@@ -100,8 +100,9 @@ test("custom-symbol11: native references preserve label placement and follow ren
     expect(reference.effects?.hiddenText).toBe(false)
     expect(reference.at?.x).toBeCloseTo(expectedPosition.x, 5)
     expect(reference.at?.y).toBeCloseTo(expectedPosition.y, 5)
-    expect(reference.effects?.font?.size?.width).toBeCloseTo(
-      sourceText.font_size * converter.ctx.kicadSchematicScaleFactor!,
+    // KiCad's size is the height of a capital letter, 3/4 of the font size.
+    expect(reference.effects?.font?.size?.height).toBeCloseTo(
+      sourceText.font_size * converter.ctx.kicadSchematicScaleFactor! * 0.75,
       5,
     )
     expect(reference.effects?.justify?.horizontal).toBe("left")
