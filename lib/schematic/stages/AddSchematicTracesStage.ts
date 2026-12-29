@@ -36,7 +36,7 @@ export class AddSchematicTracesStage extends ConverterStage<
       // Add wires for each edge in the trace
       for (const edge of schematicTrace.edges) {
         const wire = this.createWireFromEdge(edge)
-        wires.push(wire)
+        if (wire) wires.push(wire)
       }
 
       // Add junctions at junction points
@@ -54,9 +54,10 @@ export class AddSchematicTracesStage extends ConverterStage<
   }
 
   /**
-   * Create a KiCad wire from a schematic trace edge
+   * Create a KiCad wire from a schematic trace edge. Returns null when both
+   * ends are placed at the same grid point, which leaves no wire to draw.
    */
-  private createWireFromEdge(edge: any): Wire {
+  private createWireFromEdge(edge: any): Wire | null {
     const wire = new Wire()
 
     if (!this.ctx.c2kMatSch) {
@@ -87,6 +88,7 @@ export class AddSchematicTracesStage extends ConverterStage<
     const y1 = from.y
     const x2 = to.x
     const y2 = to.y
+    if (x1 === x2 && y1 === y2) return null
 
     // Create points for the wire
     const pts = new Pts([new Xy(x1, y1), new Xy(x2, y2)])

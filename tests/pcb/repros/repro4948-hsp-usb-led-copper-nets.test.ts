@@ -128,6 +128,11 @@ test("repro4948: HSP USB LED preserves pad, trace and via nets on export", async
       (id) => id !== cc1Port.source_port_id,
     )
   }
+  // The importer supplies trace membership, not a connectivity key on ports.
+  // Provide the key explicitly before testing the alternative metadata path.
+  cc1Port.subcircuit_connectivity_map_key = circuitJson
+    .filter((element) => element.type === "source_net")
+    .find((net) => net.name === "Net_J1_CC1")!.source_net_id
   const resolvedFromConnectivityMap = new CircuitJsonToKicadPcbConverter(
     circuitJson,
   )

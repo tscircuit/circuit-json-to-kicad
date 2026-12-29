@@ -1,5 +1,6 @@
 import { SymbolText, TextEffects, TextEffectsFont } from "kicadts"
 import type { Matrix } from "transformation-matrix"
+import { getKicadTextSize } from "../utils/getKicadTextSize"
 import {
   roundSchematicCoordinate,
   transformSymbolPoint,
@@ -31,9 +32,15 @@ export function createTextFromPrimitive({
   symbolText.at = [scaledPos.x, scaledPos.y, 0]
 
   // Scale font size to match symbol scaling
-  const scaledFontSize = roundSchematicCoordinate(schText.fontSize * scale)
+  const size = getKicadTextSize({
+    fontSize: schText.fontSize,
+    scaleFactor: scale,
+  })
   const font = new TextEffectsFont()
-  font.size = { height: scaledFontSize, width: scaledFontSize }
+  font.size = {
+    height: roundSchematicCoordinate(size.height),
+    width: roundSchematicCoordinate(size.width),
+  }
   symbolText.effects = new TextEffects({ font })
 
   return symbolText
