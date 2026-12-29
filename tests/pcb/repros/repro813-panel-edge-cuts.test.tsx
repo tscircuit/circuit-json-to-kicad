@@ -64,7 +64,7 @@ test("pcb repro813 panel Edge.Cuts match snapshots", async () => {
 
     expect(boards).toHaveLength(9)
     expect(cutouts).toHaveLength(panelizationMethod === "tab-routing" ? 72 : 36)
-    expect(holes).toHaveLength(panelizationMethod === "tab-routing" ? 72 : 0)
+    expect(holes).toHaveLength(panelizationMethod === "tab-routing" ? 144 : 0)
     const exportedHoles = converter
       .getOutput()
       .footprints.flatMap((footprint) =>

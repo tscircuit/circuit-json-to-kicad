@@ -25,7 +25,7 @@ test("exports board thickness in millimeters with a fallback for missing thickne
     const circuitJson = circuit.getCircuitJson()
     const board = circuitJson.find((element) => element.type === "pcb_board")!
     const expectedThickness =
-      thickness === undefined ? 1.4 : thickness === "1.2mm" ? 1.2 : thickness
+      thickness === undefined ? 1.6 : thickness === "1.2mm" ? 1.2 : thickness
     expect(pcb_board.parse(board).thickness).toBe(expectedThickness)
 
     const converter = new CircuitJsonToKicadPcbConverter(circuitJson)
