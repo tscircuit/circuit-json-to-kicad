@@ -234,6 +234,8 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       symbolData,
       isChip,
       schematicComponent,
+      internallyConnectedSourcePortIds:
+        sourceComp.internally_connected_source_port_ids,
       description: this.getDescription(sourceComp),
       keywords: this.getKeywords(sourceComp),
       fpFilters: this.getFpFilters(sourceComp),
@@ -419,6 +421,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
     isChip,
     hidePinNames = false,
     schematicComponent,
+    internallyConnectedSourcePortIds,
     description,
     keywords,
     fpFilters,
@@ -431,6 +434,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
     isChip: boolean
     hidePinNames?: boolean
     schematicComponent?: SchematicComponent
+    internallyConnectedSourcePortIds?: string[][]
     description: string
     keywords: string
     fpFilters: string
@@ -484,6 +488,7 @@ export class AddLibrarySymbolsStage extends ConverterStage<
       symbolData,
       isChip,
       schematicComponent,
+      internallyConnectedSourcePortIds,
       schematicPorts: this.ctx.db.schematic_port.list(),
       sourcePorts: this.ctx.db.source_port.list(),
       c2kMatSch: this.ctx.c2kMatSch!,

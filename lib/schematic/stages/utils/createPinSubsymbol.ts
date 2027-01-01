@@ -152,6 +152,73 @@ function validateInferredPinNumbers(
   return inferredPinNumbers
 }
 
+// A single drawn terminal can stand for several physical pads. Only collapse
+// complete, explicitly connected groups of passive ports at the same point.
+// The usual side/order matching must still resolve every drawn terminal.
+function getPinStacks(
+  component: SchematicComponent,
+  ports: SchematicPort[],
+  sources: ReadonlyMap<string, SourcePort>,
+  groups: string[][],
+  terminalCount: number,
+) {
+  const local = ports.filter(
+    (p) => p.schematic_component_id === component.schematic_component_id,
+  )
+  if (local.length <= terminalCount) return
+  const byId = new Map(local.map((p) => [p.source_port_id, p]))
+  if (byId.size !== local.length) return
+
+  const numbers = new Set<number>()
+  for (const port of local) {
+    const source = sources.get(port.source_port_id)
+    const n = source?.pin_number
+    if (
+      !source ||
+      source.source_component_id !== component.source_component_id ||
+      n == null ||
+      !Number.isSafeInteger(n) ||
+      n < 1 ||
+      numbers.has(n) ||
+      (port.pin_number != null && port.pin_number !== n) ||
+      getKicadPinElectricalType(source) !== "passive"
+    ) {
+      return
+    }
+    numbers.add(n)
+  }
+
+  const seen = new Set<string>()
+  const extra = new Map<string, string[]>()
+  const skip = new Set<string>()
+  for (const group of groups) {
+    if (group.length < 2) continue
+    const lead = byId.get(group[0]!)
+    if (!lead) return
+    const stacked: string[] = []
+    for (const id of group) {
+      const port = byId.get(id)
+      if (
+        !port ||
+        seen.has(id) ||
+        port.center.x !== lead.center.x ||
+        port.center.y !== lead.center.y ||
+        port.facing_direction !== lead.facing_direction
+      ) {
+        return
+      }
+      seen.add(id)
+      if (port === lead) continue
+      skip.add(id)
+      stacked.push(String(sources.get(id)!.pin_number))
+    }
+    extra.set(lead.source_port_id, stacked)
+  }
+  const representatives = local.filter((p) => !skip.has(p.source_port_id))
+  if (representatives.length !== terminalCount) return
+  return { representatives, extra }
+}
+
 /**
  * Create the pin subsymbol for a KiCad library symbol
  */
@@ -160,6 +227,7 @@ export function createPinSubsymbol({
   symbolData,
   isChip,
   schematicComponent,
+  internallyConnectedSourcePortIds,
   schematicPorts,
   sourcePorts,
   c2kMatSch,
@@ -168,6 +236,7 @@ export function createPinSubsymbol({
   symbolData: SymbolData
   isChip: boolean
   schematicComponent?: SchematicComponent
+  internallyConnectedSourcePortIds?: string[][]
   schematicPorts: SchematicPort[]
   sourcePorts: SourcePort[]
   c2kMatSch: Matrix
@@ -183,12 +252,25 @@ export function createPinSubsymbol({
     sourcePorts.map((port) => [port.source_port_id, port]),
   )
 
+  const stacks =
+    !isChip &&
+    schematicComponent &&
+    internallyConnectedSourcePortIds?.length &&
+    symbolData.ports.every((port) => port.pinNumber == null)
+      ? getPinStacks(
+          schematicComponent,
+          schematicPorts,
+          sourcePortsById,
+          internallyConnectedSourcePortIds,
+          symbolData.ports.length,
+        )
+      : undefined
   const inferredPinNumbers = isChip
     ? new Map<number, string>()
     : getCircuitPinNumbers({
         symbolData,
         schematicComponent,
-        schematicPorts,
+        schematicPorts: stacks?.representatives ?? schematicPorts,
         sourcePortsById,
       })
   const circuitPinNumbers = validateInferredPinNumbers(
@@ -278,6 +360,22 @@ export function createPinSubsymbol({
     })
 
     pinSymbol.pins.push(pin)
+    if (stacks && sourcePort && circuitPinNumbers.has(i)) {
+      for (const number of stacks.extra.get(sourcePort.source_port_id) ?? []) {
+        const stacked = new SymbolPin()
+        stacked.pinElectricalType = "passive"
+        stacked.pinGraphicStyle = pin.pinGraphicStyle
+        stacked.at = pin.at
+        stacked.length = pin.length
+        stacked._sxName = pin._sxName
+        stacked._sxNumber = new SymbolPinNumber({
+          value: number,
+          effects: numEffects,
+        })
+        stacked.hidden = true
+        pinSymbol.pins.push(stacked)
+      }
+    }
   }
 
   return pinSymbol
